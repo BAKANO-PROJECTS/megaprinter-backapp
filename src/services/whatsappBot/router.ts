@@ -289,7 +289,7 @@ export const FALLBACK_MESSAGE = ASK_PRODUCT;
 
 const VIDEO_REPLY =
   "Por aquí no puedo ver videos 🙏 Mándame una *foto o captura* de lo que buscas (también sirve una captura de nuestro Instagram) y te digo si lo tenemos.";
-const AUDIO_REPLY = "Todavía no puedo escuchar audios 🙏 Escríbeme lo que necesitas o mándame una *foto* de lo que buscas.";
+const AUDIO_REPLY = "No logré escuchar bien tu audio 🙏 Me lo repites o me escribes lo que necesitas? También puedes mandarme una *foto* de lo que buscas.";
 
 const paymentLabel = (method: BotState["paymentMethod"]) =>
   method === "card" ? "Tarjeta (link de Payphone)" : method === "transfer" ? "Transferencia bancaria" : "Por definir";

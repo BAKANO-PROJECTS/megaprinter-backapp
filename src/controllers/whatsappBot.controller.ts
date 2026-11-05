@@ -7,7 +7,7 @@ import { OrderModel } from "../models/order.model";
 import { ProductModel } from "../models/product.model";
 import { WhatsAppSessionModel } from "../models/whatsappSession.model";
 import { notifyOrderCreated } from "../services/orderNotifications.service";
-import { geminiEnabled } from "../services/gemini.service";
+import { geminiEnabled, transcribeAudio } from "../services/gemini.service";
 import { settleCardPayment } from "../services/payphone.service";
 import { createServiceTicket } from "../services/tickets.service";
 import { createAlert } from "../services/alerts.service";
@@ -463,7 +463,19 @@ const turnHash = (message: string, mediaUrl: string) => crypto.createHash("sha1"
 
 const isResetKeyword = (message: string) => message.toLowerCase().normalize("NFD").replace(/[^a-z]/g, "") === "reiniciatodo";
 
-type TurnOutcome = TurnResult & { duplicated?: boolean };
+type TurnOutcome = TurnResult & { duplicated?: boolean; heard?: string };
+
+/** Nota de voz: se descarga y se transcribe para atenderla como texto. "" si no es audio o no se pudo. */
+async function hearVoiceNote(body: any, mediaUrl: string) {
+  if (!mediaUrl || !geminiEnabled() || /\.(jpe?g|png|webp|gif|pdf)(\?|$)/i.test(mediaUrl)) return "";
+  try {
+    if (mediaEventKind(body) !== "audio" && (await probeMediaKind(mediaUrl)) !== "audio") return "";
+    return await transcribeAudio(await downloadReceipt(mediaUrl));
+  } catch (error) {
+    console.error("[whatsapp-bot] no se pudo transcribir el audio:", error instanceof Error ? error.message : error);
+    return "";
+  }
+}
 
 async function runTurn(body: any): Promise<TurnOutcome | null> {
   const phone = readPhone(body);
@@ -472,8 +484,9 @@ async function runTurn(body: any): Promise<TurnOutcome | null> {
     return null;
   }
   const arrivedAt = Date.now();
-  const message = readMessage(body);
-  const mediaUrl = readMediaUrl(body);
+  let message = readMessage(body);
+  let mediaUrl = readMediaUrl(body);
+  let mediaEvent = mediaEventKind(body);
 
   if (isResetKeyword(message)) {
     await WhatsAppSessionModel.replaceOne({ phone }, { phone, history: [], state: null }, { upsert: true });
@@ -501,6 +514,14 @@ async function runTurn(body: any): Promise<TurnOutcome | null> {
       return { ...(session.lastResponse as TurnResult), decision: "R0:duplicado", duplicated: true };
     }
 
+    // Audio del cliente: Mila lo escucha (transcripcion) y lo atiende como si lo hubiera escrito.
+    const heard = await hearVoiceNote(body, mediaUrl);
+    if (heard) {
+      message = heard;
+      mediaUrl = "";
+      mediaEvent = undefined;
+    }
+
     const previous = { ...createInitialState(), ...(session.state || {}) } as BotState;
     const history = [...(session.history || [])];
     // Contexto para la IA: el {history} de BuilderBot si llega (incluye lo que
@@ -517,8 +538,8 @@ async function runTurn(body: any): Promise<TurnOutcome | null> {
       {
         message,
         mediaUrl: mediaUrl || undefined,
-        mediaWithoutUrl: !mediaUrl && Boolean(mediaEventKind(body)),
-        mediaEvent: mediaEventKind(body),
+        mediaWithoutUrl: !mediaUrl && Boolean(mediaEvent),
+        mediaEvent,
         history: recent,
       },
       await buildDeps(phone),
@@ -561,8 +582,9 @@ async function runTurn(body: any): Promise<TurnOutcome | null> {
     const flat = (text: string) => text.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
     if (message && lastUser && flat(message).length > 3 && flat(message) === flat(String(lastUser.content))) (result as TurnOutcome & { repeated?: boolean }).repeated = true;
 
-    const userEntry = message || (mediaUrl ? "[archivo adjunto]" : "");
-    if (userEntry) history.push({ role: "user", content: userEntry.slice(0, 2000), ...(mediaUrl ? { mediaUrl } : {}), createdAt: new Date() });
+    const userEntry = heard ? `🎤 ${heard}` : message || (mediaUrl ? "[archivo adjunto]" : "");
+    const fileUrl = readMediaUrl(body);
+    if (userEntry) history.push({ role: "user", content: userEntry.slice(0, 2000), ...(fileUrl ? { mediaUrl: fileUrl } : {}), createdAt: new Date() });
     history.push({ role: "assistant", content: result.reply.slice(0, 2000), createdAt: new Date() });
 
     await WhatsAppSessionModel.updateOne(
@@ -579,7 +601,7 @@ async function runTurn(body: any): Promise<TurnOutcome | null> {
       },
     );
     released = true;
-    return result;
+    return heard ? { ...result, heard } : result;
   } finally {
     if (!released) await WhatsAppSessionModel.updateOne({ phone }, { $set: { turnLockUntil: null } }).catch(() => {});
   }
@@ -698,9 +720,11 @@ export async function whatsappBotTurn(req: Request, res: Response) {
   // Endpoint del flujo que llamo (conversation, checkout, media...), para la bitacora.
   const endpoint = req.path.split("/").filter(Boolean).pop() || "turn";
   const phone = readPhone(body);
-  const message = readMessage(body) || (readMediaUrl(body) ? "[archivo adjunto]" : "");
+  let message = readMessage(body) || (readMediaUrl(body) ? "[archivo adjunto]" : "");
   try {
     const result = await runTurn(body);
+    // Lo que dijo en el audio queda en la bitacora: asi el aprendizaje tambien lo revisa.
+    if (result?.heard) message = `🎤 ${result.heard}`;
     if (result) {
       // Alguien pidio una persona: alerta en el panel (los tickets ya avisan por su cuenta).
       if (result.route === "human" && !result.decision.startsWith("R10:") && !(result as any).duplicated) {

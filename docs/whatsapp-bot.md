@@ -136,6 +136,9 @@ como link dentro de `message` (nodos HTTP con `split` e `interpretLinks` activos
   (`learnFromChat`, colección `botchatreviews`, máx. una revisión por teléfono cada 20 min). Mismas reglas que la
   revisión diaria: las de entender/evitar se activan solas; las que afirman algo del negocio esperan aprobación.
   Las lecciones entran al prompt en ≤ 1 min. El cron de las 7:00 sigue revisando el día completo.
+- **Lo que responde el equipo (CRM):** el cron de las 7:00 suma a cada chat que pasó a asesor lo que respondió la
+  persona y lo que escribió el cliente con Mila en silencio (`addTeamMessages`, hasta 25 chats; los audios del CRM se
+  transcriben, hasta 10). La IA aprende de cómo lo resolvió el equipo para que Mila lo haga sola la próxima vez.
 - **La vista (fotos):** cada foto de producto se guarda (`photomatches`, copia en Cloudinary `megaprinter/customer-photos`)
   con lo que propuso la IA. Si el cliente elige un producto de esa lista → *confirmada*; si el equipo dice en el panel
   cuál era (o que no está en el catálogo) → *corregida*. Las últimas 40 van como ejemplos al analizar la siguiente foto,
@@ -186,6 +189,12 @@ Rules de 🧠 Principal:
 > Por eso ahora va a 💳 Checkout tarjeta.
 
 Nunca una Rule hacia el mismo flujo (bucle). Los flujos destino no llevan Rules.
+
+**Notas de voz (5-nov-2026):** Mila escucha los audios. El backend descarga el archivo, lo transcribe con Gemini
+(`transcribeAudio`) y atiende el texto como si el cliente lo hubiera escrito. En la bitácora y en el historial queda
+como `🎤 lo que dijo`, así el aprendizaje también lo revisa. Si no se pudo transcribir, pide repetirlo o escribirlo.
+En BuilderBot hace falta un flujo **🎤 Nota de voz** con el evento NOTA DE VOZ que llame a `/media` con el mismo body
+de siempre (`urlTempFile = {urlTempFile}`) y envíe `{message}`.
 Endpoints extra disponibles: `/search-order`, `/media` (alias `/transfer-receipt`).
 
 ## Menú principal y aviso del asesor

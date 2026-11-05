@@ -143,7 +143,7 @@ export async function downloadReceipt(url: string): Promise<ReceiptFile> {
 export const isAcceptedReceipt = (mimeType: string) => RECEIPT_MIME.test(mimeType);
 
 const VIDEO_EXT = /\.(mp4|mov|3gp|webm|mkv|avi)(\?|$)/i;
-const AUDIO_EXT = /\.(ogg|opus|mp3|m4a|aac|wav|amr)(\?|$)/i;
+const AUDIO_EXT = /\.(ogg|oga|opus|mp3|m4a|aac|wav|amr)(\?|$)/i;
 
 /**
  * Tipo del archivo SIN descargarlo (un video puede pesar decenas de MB):

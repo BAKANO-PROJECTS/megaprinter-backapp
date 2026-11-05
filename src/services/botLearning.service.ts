@@ -3,8 +3,10 @@ import { BotEventModel } from "../models/botEvent.model";
 import { BotLearningRunModel } from "../models/botLearningRun.model";
 import { BotLessonModel } from "../models/botLesson.model";
 import { NOT_UNDERSTOOD, dayRange, ecuadorDate, isTestPhone } from "./attentionReport.service";
+import { crmEnabled, crmMessages, isHumanAgentMessage, textKey } from "./crm.service";
 import { escapeHtml, sendEmail } from "./email.service";
-import { geminiEnabled, geminiJson } from "./gemini.service";
+import { geminiEnabled, geminiJson, transcribeAudio } from "./gemini.service";
+import { downloadReceipt, probeMediaKind } from "./transfer.service";
 import { normalize } from "./whatsappBot/catalog";
 import { lessonsChanged, reviewLesson } from "./whatsappBot/learning";
 import { storeFactsForPrompt } from "./whatsappBot/store";
@@ -20,7 +22,9 @@ import { storeFactsForPrompt } from "./whatsappBot/store";
  */
 
 const MAX_TRANSCRIPT_CHARS = 90_000;
-const MAX_TURNS_PER_CHAT = 40;
+const MAX_TURNS_PER_CHAT = 60;
+const MAX_CRM_CHATS = 25;
+const MAX_CRM_AUDIOS = 10;
 
 export interface DayMetrics {
   conversations: number;
@@ -82,6 +86,55 @@ export async function dayChats(date: string) {
   return { metrics, chats };
 }
 
+/** Audio de un mensaje del CRM, transcrito. "" si no hay audio o no se pudo. */
+async function crmAudioText(message: any) {
+  // shortcut: no sabemos el campo exacto del archivo en la API del CRM; se toma el primer link del mensaje. Usar el campo real si BuilderBot lo documenta.
+  const url = JSON.stringify(message).match(/https?:\/\/[^"\s\\]+/)?.[0];
+  if (!url || (await probeMediaKind(url)) !== "audio") return "";
+  try {
+    return await transcribeAudio(await downloadReceipt(url));
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Lo que paso despues de pasar a asesor (CRM): lo que respondio la persona del
+ * equipo y lo que escribio el cliente con Mila en silencio. Los audios se
+ * transcriben. Asi Mila aprende de como el equipo resuelve lo que ella no pudo.
+ * Devuelve cuantos mensajes se sumaron.
+ */
+export async function addTeamMessages(chats: Chat[], until: Date) {
+  if (!crmEnabled()) return 0;
+  let added = 0;
+  let audios = 0;
+  for (const chat of chats.filter((item) => item.events.some((event) => event.route === "human")).slice(0, MAX_CRM_CHATS)) {
+    const since = new Date(chat.events.find((event) => event.route === "human").createdAt);
+    const messages = await crmMessages(chat.phone, since, until);
+    if (!messages) continue;
+    const botTexts = new Set(chat.events.map((event) => textKey(event.reply)).filter(Boolean));
+    const seen = new Set(chat.events.map((event) => textKey(event.message)).filter(Boolean));
+    for (const message of messages) {
+      if (message.is_private) continue;
+      const fromCustomer = String(message.sender || "").toUpperCase() === "CUSTOMER";
+      if (!fromCustomer && !isHumanAgentMessage(message, botTexts)) continue;
+      let text = String(message.content || "").trim();
+      if (!text && audios < MAX_CRM_AUDIOS) {
+        const heard = await crmAudioText(message);
+        if (heard) {
+          audios += 1;
+          text = `🎤 ${heard}`;
+        }
+      }
+      if (!text || (fromCustomer && seen.has(textKey(text)))) continue;
+      chat.events.push({ createdAt: new Date(message.created_at), team: fromCustomer ? "cliente" : "asesor", message: text });
+      added += 1;
+    }
+    chat.events.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+  }
+  return added;
+}
+
 const hour = (date: Date) => new Date(date).toLocaleTimeString("es-EC", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit" });
 
 /** Conversaciones en texto para la IA, sin telefonos (Chat 1, Chat 2…), hasta un tope de caracteres. */
@@ -89,7 +142,9 @@ export function transcriptsForPrompt(chats: Chat[], maxChars = MAX_TRANSCRIPT_CH
   const blocks: string[] = [];
   let size = 0;
   for (const [index, chat] of chats.entries()) {
-    const lines = chat.events.slice(-MAX_TURNS_PER_CHAT).flatMap((event) => [
+    const lines = chat.events.slice(-MAX_TURNS_PER_CHAT).flatMap((event) => event.team ? [
+      `[${hour(event.createdAt)}] ${event.team === "asesor" ? "Asesor (persona del equipo)" : "Cliente (le responde una persona, Mila en silencio)"}: ${String(event.message).replace(/\s+/g, " ").slice(0, 400)}`,
+    ] : [
       ...(event.message ? [`[${hour(event.createdAt)}] Cliente: ${String(event.message).slice(0, 300)}`] : []),
       `[${hour(event.createdAt)}] Mila (${event.decision || "?"}${event.route === "human" ? ", pasó a asesor" : ""}): ${String(event.reply || "").replace(/\s+/g, " ").slice(0, 300)}`,
     ]);
@@ -103,6 +158,7 @@ export function transcriptsForPrompt(chats: Chat[], maxChars = MAX_TRANSCRIPT_CH
 
 const PROMPT = `Eres el entrenador de Mila, el bot de WhatsApp de Megaprinter (tienda de tecnología en Guayaquil, Ecuador: laptops, all in one, monitores, impresoras, cámaras, tintas y suministros, y servicio técnico).
 Te paso los chats de un día (los más problemáticos primero). Entre paréntesis va el código de lo que decidió Mila: R9:no_entendido / R8:sin_resultados = no entendió; "pasó a asesor" = lo derivó a una persona.
+Las líneas "Asesor (persona del equipo)" son lo que respondió una persona del equipo después de que Mila pasó el chat: aprende de ahí cómo lo resolvió el equipo (qué preguntó, cómo lo dijo, qué ofreció) para que Mila lo resuelva sola la próxima vez. Los mensajes con 🎤 son audios transcritos.
 Tu trabajo: encontrar dónde Mila falló (no entendió, respondió otra cosa, el cliente repitió, pasó a asesor algo que podía resolver, sonó robótica o rara) y escribir LECCIONES cortas para que mañana lo haga mejor.
 
 Tipos de lección:
@@ -132,12 +188,15 @@ export interface LearningResult {
   added: Array<{ kind: string; text: string; status: string; reason: string }>;
   analyzed: boolean;
   error: string;
+  /** Mensajes del asesor y del cliente tomados del CRM. */
+  teamMessages: number;
 }
 
 /** Revisa los chats de `date` (ayer por defecto), guarda las lecciones y opcionalmente manda el correo. */
 export async function runDailyLearning(date = ecuadorDate(1), options: { email?: boolean; dryRun?: boolean } = {}): Promise<LearningResult> {
   const { metrics, chats } = await dayChats(date);
-  const result: LearningResult = { date, metrics, summary: "", devSuggestions: [], added: [], analyzed: false, error: "" };
+  const result: LearningResult = { date, metrics, summary: "", devSuggestions: [], added: [], analyzed: false, error: "", teamMessages: 0 };
+  if (geminiEnabled()) result.teamMessages = await addTeamMessages(chats, new Date(Math.min(dayRange(date).end.getTime() + 86400000, Date.now())));
 
   if (!chats.length) result.summary = "No hubo conversaciones ese día.";
   else if (!geminiEnabled()) result.error = "Falta GEMINI_API_KEY";
@@ -152,7 +211,7 @@ export async function runDailyLearning(date = ecuadorDate(1), options: { email?:
       ].join("\n\n"),
       maxOutputTokens: 6000,
       thinkingBudget: 2048,
-      timeoutMs: 40_000,
+      timeoutMs: 90_000,
     });
     if (!parsed) result.error = "La IA no respondió";
     else {
@@ -215,7 +274,7 @@ export async function sendLearningEmail(result: LearningResult) {
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;max-width:760px">
 <h2 style="margin:0 0 4px">🧠 Mila aprendió de los chats del ${escapeHtml(result.date)}</h2>
 <p style="color:#555">${escapeHtml(result.summary || result.error || "")}</p>
-<p>${m.conversations} personas · ${m.messages} mensajes · no entendió ${m.notUnderstood} (${pct(m.notUnderstood, m.messages)}) · pasó a asesor ${m.handoffs} (${pct(m.handoffs, m.conversations)}) · repitieron ${m.repeated}</p>
+<p>${m.conversations} personas · ${m.messages} mensajes · ${result.teamMessages} del asesor y del cliente en el CRM · no entendió ${m.notUnderstood} (${pct(m.notUnderstood, m.messages)}) · pasó a asesor ${m.handoffs} (${pct(m.handoffs, m.conversations)}) · repitieron ${m.repeated}</p>
 <h3>Lecciones nuevas</h3>${lessons ? `<ul>${lessons}</ul>` : "<p>Nada nuevo que aprender.</p>"}
 ${pending ? `<p>⏳ Hay <b>${pending}</b> lecciones esperando aprobación: <a href="${web}/admin/aprendizaje">revisarlas en el panel</a>.</p>` : ""}
 ${dev ? `<h3>🛠️ Para el desarrollador</h3><ul>${dev}</ul>` : ""}

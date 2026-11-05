@@ -52,3 +52,17 @@ export async function geminiJson<T = any>(request: GeminiJsonRequest): Promise<T
     return null;
   }
 }
+
+/** Transcribe una nota de voz tal cual la dijo el cliente. "" si no hay llave, falla o no se entiende. */
+export async function transcribeAudio(file: { buffer: Buffer; mimeType: string }, timeoutMs = 15000) {
+  const parsed = await geminiJson<{ texto?: string }>({
+    system:
+      'Transcribe literalmente la nota de voz de un cliente (o de un asesor) de una tienda de tecnología en Guayaquil, Ecuador. No resumas, no corrijas y no respondas. Si no hay voz o no se entiende, devuelve texto vacío. Devuelve SOLO JSON: {"texto":"..."}',
+    text: "Transcribe este audio.",
+    // inline_data sirve igual para audio que para imagen.
+    image: { mimeType: file.mimeType.startsWith("audio/") ? file.mimeType : "audio/ogg", base64: file.buffer.toString("base64") },
+    maxOutputTokens: 1500,
+    timeoutMs,
+  });
+  return typeof parsed?.texto === "string" ? parsed.texto.replace(/\s+/g, " ").trim().slice(0, 1500) : "";
+}

@@ -527,11 +527,11 @@ async function main() {
     assert.match(result.reply, /MP-00007/);
   });
 
-  await test("videos y audios: avisa que no se procesan", async () => {
+  await test("videos no se procesan; un audio que no se pudo escuchar pide repetirlo", async () => {
     const video = (await conversation(fakeDeps({ receipt: { status: "video" } }), [{ media: "https://x/v.mp4" }]))[0];
     assert.match(video.reply, /no puedo ver videos[\s\S]*foto o captura/);
     const audio = (await conversation(fakeDeps({ receipt: { status: "audio" } }), [{ media: "https://x/a.ogg" }]))[0];
-    assert.match(audio.reply, /escuchar audios/);
+    assert.match(audio.reply, /escuchar bien tu audio/);
     const noUrl = await handleTurn(createInitialState(), { message: "", mediaWithoutUrl: true, mediaEvent: "video" }, fakeDeps().deps);
     assert.equal(noUrl.decision, "R0:video_sin_url");
   });
@@ -1211,6 +1211,15 @@ async function main() {
     ], 200);
     assert.match(text, /Chat 1[\s\S]*Cliente: tiene la de tanque\?[\s\S]*R8:sin_resultados/);
     assert.doesNotMatch(text, /593999999999|Chat 2/, "sin teléfonos y respeta el tope");
+    const team = transcriptsForPrompt([
+      { phone: "+593977777777", problems: 2, events: [
+        { message: "asesor", reply: "Ya te paso con una persona", decision: "R2:humano", route: "human", createdAt: at },
+        { team: "cliente", message: "🎤 necesito tinta para una L3250", createdAt: at },
+        { team: "asesor", message: "Sí tenemos, la 544 a $12", createdAt: at },
+      ] },
+    ]);
+    assert.match(team, /Cliente \(le responde una persona, Mila en silencio\): 🎤 necesito tinta[\s\S]*Asesor \(persona del equipo\): Sí tenemos/, "lo del equipo y los audios entran al aprendizaje");
+    assert.doesNotMatch(team, /Mila \(\?\): Sí tenemos/, "lo del asesor no se confunde con Mila");
   });
 
   console.log(`\n${passed} ok, ${failed} fallaron`);

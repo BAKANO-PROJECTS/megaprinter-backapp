@@ -92,24 +92,34 @@ export function isHumanAgentMessage(message: any, botTexts: Set<string>) {
 }
 
 /**
- * Primera respuesta de una persona del equipo entre `since` y `until`.
- * null = no se pudo saber (sin llave, CRM caido o el contacto no esta en el CRM); { at: null } = nadie respondio.
+ * Mensajes del chat en el CRM entre `since` y `until`, en orden.
+ * null = no se pudo saber (sin llave, CRM caido o el contacto no esta en el CRM).
  */
-export async function firstAgentReply(phone: string, since: Date, until: Date, botTexts: Set<string>): Promise<{ at: Date | null } | null> {
+export async function crmMessages(phone: string, since: Date, until: Date): Promise<any[] | null> {
   if (!crmEnabled()) return null;
   const contactId = await crmContactId(phone);
   if (!contactId) return null;
   const conversations = rows(await crmGet("/conversations", { contact_id: contactId }));
   if (!conversations.length) return null;
-  let first: Date | null = null;
+  const messages: any[] = [];
   for (const conversation of conversations) {
-    const messages = rows(await crmGet(`/conversations/${conversation.id}/messages`, { limit: 500 }));
-    for (const message of messages) {
+    for (const message of rows(await crmGet(`/conversations/${conversation.id}/messages`, { limit: 500 }))) {
       const at = new Date(message.created_at);
-      if (at > since && at <= until && isHumanAgentMessage(message, botTexts) && (!first || at < first)) first = at;
+      if (at > since && at <= until) messages.push(message);
     }
   }
-  return { at: first };
+  return messages.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+}
+
+/**
+ * Primera respuesta de una persona del equipo entre `since` y `until`.
+ * null = no se pudo saber (sin llave, CRM caido o el contacto no esta en el CRM); { at: null } = nadie respondio.
+ */
+export async function firstAgentReply(phone: string, since: Date, until: Date, botTexts: Set<string>): Promise<{ at: Date | null } | null> {
+  const messages = await crmMessages(phone, since, until);
+  if (!messages) return null;
+  const first = messages.find((message) => isHumanAgentMessage(message, botTexts));
+  return { at: first ? new Date(first.created_at) : null };
 }
 
 /** Prueba de conexion para el panel: cuantos contactos y columnas ve la llave. */
