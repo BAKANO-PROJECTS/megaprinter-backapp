@@ -1,4 +1,4 @@
-import { escapeHtml, newOrderEmail, sendEmail, storeRecipients } from "./email.service";
+import { escapeHtml, sendEmail } from "./email.service";
 import { createAlert } from "./alerts.service";
 import { OrderModel } from "../models/order.model";
 
@@ -8,7 +8,8 @@ import { OrderModel } from "../models/order.model";
  * Un solo lugar decide qué correo sale en cada momento:
  * - Cliente: pedido recibido, pago confirmado, en preparación, enviado (con
  *   guía), entregado, cancelado, comprobante rechazado.
- * - Equipo (team@megaprinter.ec): pedido nuevo y pago confirmado.
+ * - Equipo: nada en el momento, solo alertas del panel; todo llega en el
+ *   resumen diario (Johnny pidio cortar los avisos a admins, 4-nov-2026).
  * Ninguno bloquea ni rompe el flujo si Resend falla.
  */
 
@@ -83,10 +84,8 @@ function bankBlock(account: any) {
 
 const p = (text: string) => `<p style="margin:0 0 10px;font-size:15px;line-height:1.5">${text}</p>`;
 
-/** Pedido recibido: al cliente (con lo que sigue) y al equipo. */
+/** Pedido recibido: correo al cliente (con lo que sigue) y alerta en el panel. */
 export function notifyOrderCreated(order: any, channelLabel: string) {
-  const store = newOrderEmail(order, channelLabel);
-  deliver(order, "Equipo: pedido nuevo", storeRecipients(), store.subject, store.html, order.customerEmail);
   createAlert(
     "order_new",
     `Pedido nuevo ${order.orderNumber || ""} · $${Number(order.totalAmount || 0).toFixed(2)}`,
@@ -156,7 +155,7 @@ const STATUS_COPY: Record<string, { subject: string; title: string; body: (order
   },
 };
 
-/** Cambio de etapa: correo al cliente y, si se pagó, aviso al equipo. */
+/** Cambio de etapa: correo al cliente y, si se pagó, alerta en el panel. */
 export function notifyStatusChange(order: any, status: string, by = "") {
   const copy = STATUS_COPY[status];
   if (copy && order.customerEmail) {
@@ -174,21 +173,6 @@ export function notifyStatusChange(order: any, status: string, by = "") {
       `💰 Pago confirmado ${order.orderNumber || ""} · $${Number(order.totalAmount || 0).toFixed(2)}`,
       `${order.customerName}: prepara el pedido.`,
       `/admin/orders?search=${encodeURIComponent(order.orderNumber || "")}`,
-    );
-    const method = order.source === "payphone" ? "tarjeta (Payphone)" : order.source === "transfer" ? `transferencia${order.transfer?.account?.bank ? ` · ${order.transfer.account.bank}` : ""}` : order.source;
-    deliver(
-      order,
-      "Equipo: pago confirmado",
-      storeRecipients(),
-      `💰 Pago confirmado ${order.orderNumber || ""}: prepara el pedido`,
-      layout(
-        `Pago confirmado: ${code(order)}`,
-        p(`<strong>${escapeHtml(order.customerName)}</strong> pagó <strong>${money(order.totalAmount)}</strong> por ${escapeHtml(method)}${by ? ` (confirmado por ${escapeHtml(by)})` : ""}.`) +
-          p(`📧 ${escapeHtml(order.customerEmail)} · 📞 ${escapeHtml(order.customerPhone)} · 📍 ${escapeHtml(order.address || "Sin dirección")}`) +
-          itemsTable(order),
-        { label: "Abrir en el panel", url: `${webUrl()}/admin/orders?search=${encodeURIComponent(order.orderNumber || "")}` },
-      ),
-      order.customerEmail,
     );
   }
 }

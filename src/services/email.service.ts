@@ -41,48 +41,5 @@ export async function sendEmail(
   }
 }
 
-/** Correo al equipo de Megaprinter. */
-export const sendStoreEmail = (subject: string, html: string, replyTo?: string) => sendEmail(storeRecipients(), subject, html, replyTo);
-
 export const escapeHtml = (value: unknown) =>
   String(value ?? "").replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
-interface OrderForEmail {
-  orderNumber?: string | null;
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  address?: string | null;
-  items: Array<{ name?: string | null; price?: number | null; quantity?: number | null }>;
-  totalAmount: number;
-  source: string;
-}
-
-const SOURCE_LABEL: Record<string, string> = {
-  payphone: "Tarjeta (Payphone)",
-  transfer: "Transferencia bancaria",
-  whatsapp: "Por coordinar con un asesor",
-};
-
-/** Correo al equipo de un pedido nuevo (web o bot). */
-export function newOrderEmail(order: OrderForEmail, channelLabel: string) {
-  const itemsList = order.items
-    .map((item) => `- ${escapeHtml(item.name)} (x${item.quantity}): $${((item.price || 0) * (item.quantity || 0)).toFixed(2)}`)
-    .join("<br>");
-
-  return {
-    subject: `Nuevo pedido ${order.orderNumber || ""} de ${order.customerName} - $${order.totalAmount.toFixed(2)}`.replace(/\s+/g, " "),
-    html: `
-      <h2>Nuevo pedido / cotización - Megaprinter</h2>
-      <p><strong>Pedido:</strong> ${escapeHtml(order.orderNumber || "-")} · ${escapeHtml(channelLabel)}</p>
-      <p><strong>Pago:</strong> ${escapeHtml(SOURCE_LABEL[order.source] || order.source)}</p>
-      <p><strong>Cliente:</strong> ${escapeHtml(order.customerName)}</p>
-      <p><strong>Correo:</strong> ${escapeHtml(order.customerEmail)}</p>
-      <p><strong>Teléfono / WhatsApp:</strong> ${escapeHtml(order.customerPhone)}</p>
-      <p><strong>Dirección:</strong> ${escapeHtml(order.address || "No especificada")}</p>
-      <h3>Productos / servicios:</h3>
-      <p>${itemsList}</p>
-      <h3>Total: $${order.totalAmount.toFixed(2)}</h3>
-    `,
-  };
-}

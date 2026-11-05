@@ -37,7 +37,7 @@ router.get("/crm", requireAdmin, async (_req: Request, res: Response, next: Next
 });
 
 /**
- * GET /api/reports/daily-email — lo llama el cron de Vercel cada mañana con el
+ * GET /api/reports/daily-email — lo llama el cron de Vercel a las 00:00 de Ecuador con el
  * resumen de ayer. Vercel manda `Authorization: Bearer $CRON_SECRET` si existe.
  */
 const fromCron = (req: Request) => {

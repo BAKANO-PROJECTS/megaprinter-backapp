@@ -195,9 +195,9 @@ El saludo muestra un menú numerado: *1* Impresoras · *2* Laptops y computadora
 elige (las categorías muestran los productos de menor a mayor precio); "menú" lo vuelve a mostrar. El cliente
 también puede escribir lo que busca o mandar una foto.
 
-Cuando un cliente pasa a un asesor (opción 9, "asesor", ticket creado, seguimiento de un caso), además de la alerta
-del panel sale un **correo inmediato** a `HANDOFF_EMAIL` (separados por coma; si no está, a team@megaprinter.ec +
-`EMAIL_TO`) con el link `wa.me` del cliente y los últimos 10 mensajes. No se repite si ya se avisó en los últimos 30 min.
+Cuando un cliente pasa a un asesor (opción 9, "asesor", ticket creado, seguimiento de un caso) sale solo la alerta
+del panel. Desde el 5-nov-2026 nadie del equipo recibe correos en el momento: todo (pedidos, pagos, comprobantes,
+tickets y traspasos) llega en el resumen diario (`/api/reports/daily-email`, 00:00 de Ecuador).
 
 ## Mejoras tras revisar los chats reales (oct-2026)
 

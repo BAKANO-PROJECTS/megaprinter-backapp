@@ -2,7 +2,7 @@ import axios from "axios";
 import { UploadApiResponse } from "cloudinary";
 import cloudinary from "../config/cloudinary";
 import { geminiJson } from "./gemini.service";
-import { escapeHtml, sendStoreEmail } from "./email.service";
+import { escapeHtml } from "./email.service";
 import { createAlert } from "./alerts.service";
 import { PaymentSettingsModel } from "../models/paymentSettings.model";
 import { KNOWN_BANKS, bankLogo } from "./banks";
@@ -273,19 +273,6 @@ export async function attachReceipt(order: any, file: ReceiptFile, via: "whatsap
     `🧾 Comprobante por revisar ${orderNumber} · $${order.totalAmount.toFixed(2)}`,
     `${order.customerName} · por ${via === "whatsapp" ? "WhatsApp" : "la web"}${analysis?.summary ? ` · ${analysis.summary}` : ""}`,
     "/admin/orders?transfer=in_review",
-  );
-  const adminUrl = `${(process.env.PUBLIC_WEB_URL || "https://megaprinter.ec").replace(/\/$/, "")}/admin/orders?transfer=in_review`;
-  void sendStoreEmail(
-    `Comprobante por revisar ${orderNumber} - $${order.totalAmount.toFixed(2)}`,
-    `
-      <h2>Llegó un comprobante de transferencia</h2>
-      <p><strong>Pedido:</strong> ${escapeHtml(orderNumber)} (${via === "whatsapp" ? "WhatsApp" : "web"})</p>
-      <p><strong>Cliente:</strong> ${escapeHtml(order.customerName)} · ${escapeHtml(order.customerPhone)}</p>
-      <p><strong>Total del pedido:</strong> $${order.totalAmount.toFixed(2)}</p>
-      ${analysis ? `<p><strong>Lectura automática:</strong> ${escapeHtml(analysis.summary)}${analysis.detectedAmount !== null ? ` (monto leído $${analysis.detectedAmount.toFixed(2)})` : ""}</p>` : ""}
-      <p><a href="${url}">Ver comprobante</a> · <a href="${adminUrl}">Revisar en el panel</a></p>
-    `,
-    order.customerEmail,
   );
 
   return { url, analysis };

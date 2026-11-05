@@ -1,4 +1,5 @@
 import { BotEventModel } from "../models/botEvent.model";
+import { OrderModel } from "../models/order.model";
 import { ServiceTicketModel } from "../models/serviceTicket.model";
 import { WhatsAppSessionModel } from "../models/whatsappSession.model";
 import { crmEnabled, firstAgentReply, textKey } from "./crm.service";
@@ -134,7 +135,51 @@ const STATUS_LABEL: Record<HandoffStatus, string> = {
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString("es-EC", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit" });
 
-/** Correo del resumen diario para quienes atienden y el equipo. */
+const ORDER_LABEL: Record<string, string> = { pending: "Pendiente", paid: "Pagado", processing: "En preparación", shipped: "Enviado", delivered: "Entregado", cancelled: "Cancelado" };
+const inDay = (value: unknown, start: Date, end: Date) => value != null && new Date(value as any) >= start && new Date(value as any) < end;
+
+/**
+ * Pedidos y solicitudes del dia para el resumen: lo que antes le llegaba al
+ * equipo correo por correo (pedido nuevo, pago, comprobante, ticket).
+ */
+async function dayActivityHtml(date: string, web: string) {
+  const { start, end } = dayRange(date);
+  const range = { $gte: start, $lt: end };
+  const [orders, tickets]: [any[], any[]] = await Promise.all([
+    OrderModel.find({ $or: [{ createdAt: range }, { statusHistory: { $elemMatch: { status: "paid", at: range } } }, { "transfer.receipts.receivedAt": range }] }).sort({ createdAt: 1 }).lean(),
+    ServiceTicketModel.find({ createdAt: range }).sort({ createdAt: 1 }).lean(),
+  ]);
+  const cell = (value: string) => `<td style="padding:6px 8px;border-top:1px solid #eee">${value}</td>`;
+  const head = (cols: string[]) => `<tr style="background:#f3f3f1;text-align:left">${cols.map((col) => `<th style="padding:6px 8px">${col}</th>`).join("")}</tr>`;
+  const orderRows = orders
+    .map((order) => {
+      const today = [
+        inDay(order.createdAt, start, end) && "nuevo",
+        (order.statusHistory || []).some((item: any) => item.status === "paid" && inDay(item.at, start, end)) && "💰 pagado",
+        (order.transfer?.receipts || []).some((item: any) => inDay(item.receivedAt, start, end)) && "🧾 comprobante",
+      ].filter(Boolean);
+      const link = `${web}/admin/orders?search=${encodeURIComponent(order.orderNumber || "")}`;
+      return `<tr>${cell(`<a href="${link}">${escapeHtml(order.orderNumber || String(order._id).slice(-6))}</a>`)}${cell(escapeHtml(order.customerName))}${cell(`$${Number(order.totalAmount || 0).toFixed(2)}`)}${cell(escapeHtml(today.join(" · ")))}${cell(escapeHtml(ORDER_LABEL[order.status] || order.status))}</tr>`;
+    })
+    .join("");
+  const ticketRows = tickets
+    .map((ticket) => {
+      const price = ticket.priceMin != null ? ` · ref. $${ticket.priceMin}–$${ticket.priceMax}` : "";
+      const link = `${web}/admin/tickets?ticket=${encodeURIComponent(ticket.ticketNumber || "")}`;
+      const kind = `${ticket.type === "suministros" ? "Suministros" : "Servicio técnico"}${ticket.device ? ` · ${ticket.device}` : ""}`;
+      return `<tr>${cell(`<a href="${link}">${escapeHtml(ticket.ticketNumber || "")}</a>`)}${cell(escapeHtml(ticket.customerName || ticket.customerPhone))}${cell(escapeHtml(kind))}${cell(escapeHtml(String(ticket.issue || "").slice(0, 140) + price))}</tr>`;
+    })
+    .join("");
+  return `<h3>🛒 Pedidos del día</h3>
+${orderRows ? `<table style="width:100%;border-collapse:collapse;font-size:14px">${head(["Pedido", "Cliente", "Total", "Hoy", "Estado"])}${orderRows}</table>` : "<p>Sin pedidos, pagos ni comprobantes.</p>"}
+<h3>🛠️ Solicitudes de servicio y suministros</h3>
+${ticketRows ? `<table style="width:100%;border-collapse:collapse;font-size:14px">${head(["Ticket", "Cliente", "Tipo", "Detalle"])}${ticketRows}</table>` : "<p>Sin solicitudes nuevas.</p>"}`;
+}
+
+/**
+ * Resumen diario: el unico aviso que reciben los admins (team@ y EMAIL_TO).
+ * El cron lo manda al cerrar el dia (00:00 de Ecuador) con el dia que termino.
+ */
 export async function sendAttentionReportEmail(date = ecuadorDate(1)) {
   const report = await buildAttentionReport(date);
   const t = report.totals;
@@ -152,8 +197,8 @@ export async function sendAttentionReportEmail(date = ecuadorDate(1)) {
   const stat = (value: string | number, label: string, color = "#0c0c0e") =>
     `<td style="padding:12px;border:1px solid #e5e5e5;border-radius:8px;text-align:center"><div style="font-size:24px;font-weight:800;color:${color}">${value}</div><div style="font-size:13px;color:#555">${label}</div></td>`;
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;max-width:760px">
-<h2 style="margin:0 0 4px">📊 Atención por WhatsApp · ${escapeHtml(date)}</h2>
-<p style="margin:0 0 16px;color:#555">Resumen de lo que pasó ayer con Mila y el equipo.</p>
+<h2 style="margin:0 0 4px">📊 Resumen del día · ${escapeHtml(date)}</h2>
+<p style="margin:0 0 16px;color:#555">Pedidos, solicitudes y atención por WhatsApp de Mila y el equipo.</p>
 <table cellspacing="6" style="width:100%"><tr>
 ${stat(t.conversations, "Personas escribieron")}${stat(t.botOnly, "Resolvió el bot")}${stat(t.handoffs, "Pidieron asesor")}
 </tr><tr>
@@ -164,11 +209,12 @@ ${stat(t.tickets, "Tickets de servicio")}${stat(t.orders, "Pedidos por el bot")}
 ${report.crm ? "" : `<p style="color:#a37800">⚠️ El CRM de BuilderBot aún no está conectado: "sin atender" se estima por si el cliente siguió escribiendo.</p>`}
 <h3>🙋 Quienes pidieron una persona</h3>
 ${handoffRows ? `<table style="width:100%;border-collapse:collapse;font-size:14px"><tr style="background:#f3f3f1;text-align:left"><th style="padding:6px 8px">Hora</th><th style="padding:6px 8px">Cliente</th><th style="padding:6px 8px">Dijo</th><th style="padding:6px 8px">Estado</th><th></th></tr>${handoffRows}</table>` : "<p>Nadie pidió asesor.</p>"}
+${await dayActivityHtml(date, web)}
 ${notUnderstoodRows ? `<h3>🤔 Lo que Mila no entendió</h3><ul>${notUnderstoodRows}</ul>` : ""}
 <p><a href="${web}/admin/atencion?date=${date}">Ver el reporte completo en el panel</a></p></div>`;
   const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
   // Johnny pidio desvincular su correo y el de Selena (15-oct-2026): por defecto solo Marilexi.
   const to = list(process.env.REPORT_EMAIL || "marilexich23@gmail.com");
-  const result = await sendEmail(to, `📊 Atención WhatsApp ${date}: ${t.conversations} personas, ${t.handoffs} pidieron asesor, ${t.unattended} sin atender`, html, undefined, storeRecipients().filter((email) => !to.includes(email)));
+  const result = await sendEmail(to, `📊 Resumen del día ${date}: ${t.conversations} personas, ${t.handoffs} pidieron asesor, ${t.unattended} sin atender`, html, undefined, storeRecipients().filter((email) => !to.includes(email)));
   return { report, email: result };
 }

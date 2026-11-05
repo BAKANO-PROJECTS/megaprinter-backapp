@@ -2,10 +2,7 @@ import { ServiceTicketModel } from "../models/serviceTicket.model";
 import { WhatsAppSessionModel } from "../models/whatsappSession.model";
 import { geminiJson } from "./gemini.service";
 import { createAlert } from "./alerts.service";
-import { escapeHtml, sendEmail, storeRecipients } from "./email.service";
 import { ServiceEstimate, deviceLabel } from "./whatsappBot/serviceCatalog";
-
-const webUrl = () => (process.env.PUBLIC_WEB_URL || "https://megaprinter.ec").replace(/\/$/, "");
 
 interface NewTicket {
   type: "servicio_tecnico" | "suministros";
@@ -46,21 +43,7 @@ export async function createServiceTicket(data: NewTicket) {
   const link = `/admin/tickets?ticket=${encodeURIComponent(ticket.ticketNumber || "")}`;
   createAlert("ticket_new", `🛠️ ${kind} ${ticket.ticketNumber}: ${data.customerName || data.customerPhone}`, `${data.type === "servicio_tecnico" ? `${deviceLabel(data.device)} · ` : ""}${data.issue}${price}`, link);
 
-  void (async () => {
-    const result = await sendEmail(
-      storeRecipients(),
-      `🛠️ ${kind} ${ticket.ticketNumber} · ${data.customerName || data.customerPhone}`,
-      `<h2>${kind}: ${escapeHtml(ticket.ticketNumber)}</h2>
-       <p><strong>Cliente:</strong> ${escapeHtml(data.customerName)} · ${escapeHtml(data.customerPhone)}</p>
-       ${data.type === "servicio_tecnico" ? `<p><strong>Equipo:</strong> ${escapeHtml(deviceLabel(data.device))}</p>` : ""}
-       <p><strong>Detalle:</strong> ${escapeHtml(data.issue)}</p>
-       ${data.photos?.length ? `<p><strong>Fotos del cliente:</strong> ${data.photos.map((url, index) => `<a href="${escapeHtml(url)}">foto ${index + 1}</a>`).join(" · ")}</p>` : ""}
-       ${price ? `<p><strong>Precio referencial mostrado:</strong> $${data.estimate!.priceMin}–$${data.estimate!.priceMax} (${escapeHtml(data.estimate!.label)})</p>` : ""}
-       <p>El cliente espera que un asesor tome el chat de WhatsApp.</p>
-       <p><a href="${webUrl()}${link}">Abrir el ticket en el panel</a></p>`,
-    );
-    if (!result.ok) createAlert("email_failed", `Correo no enviado: ticket ${ticket.ticketNumber}`, `El ticket sigue registrado. Motivo: ${result.error || "desconocido"}`, link);
-  })();
+  // Sin correo al equipo: el ticket sale en el resumen diario (4-nov-2026).
 
   // Resumen con IA sin hacer esperar al cliente; si falla, el panel lo genera al abrir el ticket.
   void summarizeTicket(String(ticket._id)).catch((error) => console.error("[tickets] resumen:", error?.message || error));

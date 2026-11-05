@@ -17,7 +17,7 @@
     },
     {
       "path": "/api/reports/daily-email",
-      "schedule": "0 13 * * *"
+      "schedule": "0 5 * * *"
     }
   ]
 }
