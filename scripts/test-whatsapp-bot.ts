@@ -470,7 +470,7 @@ async function main() {
   await test("precio referencial: catálogo primero, luego tabla de Ecuador", () => {
     assert.equal(estimateService("impresora", "parpadean las luces").priceMax, 20);
     assert.equal(estimateService("laptop", "se rompió la pantalla").priceMin, 60);
-    assert.equal(estimateService("camara", "quiero instalar 4 cámaras").label, "Instalación de cámaras (por cámara)");
+    assert.equal(estimateService("pc", "no prende").label, "No enciende (fuente o placa)");
     const withCatalog = estimateService("impresora", "mantenimiento", [{ id: "s1", name: "Mantenimiento de impresora", price: 18, originalPrice: null, category: "Servicio técnico", kind: "service", description: "", specs: "" }]);
     assert.equal(withCatalog.priceSource, "catalogo");
     assert.equal(withCatalog.priceMin, 18);
@@ -1097,6 +1097,36 @@ async function main() {
     assert.equal(device[1].step, "ticket_device", "vuelve a preguntar el equipo");
     const store = await conversation(fakeDeps(), ["mi impresora no imprime", "Dirección del negocio"]);
     assert.equal(store[1].decision, "R8:tienda");
+  });
+
+  await test("servicio técnico solo para impresoras, laptops y PC (9-dic-2026)", async () => {
+    for (const [message, label] of [
+      ["necesito servicio técnico para mi monitor", "monitores"],
+      ["reparan refrigeradoras? la mía no enfría", "línea blanca"],
+      ["tienen servicio técnico de lavadoras", "línea blanca"],
+      ["mi televisor no prende, lo reparan?", "televisores"],
+      ["necesito mantenimiento de mis cámaras de seguridad", "cámaras de seguridad"],
+    ]) {
+      const [turn] = await conversation(fakeDeps(), [message]);
+      assert.equal(turn.decision, "R10:servicio_no_ofrecido", message);
+      assert.match(turn.reply, new RegExp(`No hacemos servicio técnico de ${label}[\\s\\S]*impresoras, laptops y PC`), message);
+    }
+    const menu = await conversation(fakeDeps(), ["necesito servicio técnico", "es un monitor"]);
+    assert.doesNotMatch(menu[0].reply, /Monitor|Cámaras/, "el menú solo lista impresora, laptop y PC");
+    assert.match(menu[0].reply, /\*3\.\* .*PC/);
+    assert.equal(menu[1].decision, "R10:servicio_no_ofrecido");
+    assert.equal(menu[1].state.stage, "idle", "no queda atrapado en el ticket");
+    const laptop = await conversation(fakeDeps(), ["mi laptop no prende y el monitor externo tampoco da imagen"]);
+    assert.notEqual(laptop[0].decision, "R10:servicio_no_ofrecido", "si habla de una laptop se atiende");
+  });
+
+  await test("laptop: al registrar pide la foto de la etiqueta y dice dónde está (9-dic-2026)", async () => {
+    const laptop = await conversation(fakeDeps(), ["mi laptop no prende", "Carlos Pérez", "sí"]);
+    const done = laptop.at(-1)!;
+    assert.equal(done.decision, "R10:ticket_creado");
+    assert.match(done.reply, /foto de la etiqueta de tu laptop[\s\S]*parte de abajo[\s\S]*modelo/);
+    const printer = await conversation(fakeDeps(), ["mi impresora no imprime", "Carlos Pérez", "sí"]);
+    assert.doesNotMatch(printer.at(-1)!.reply, /etiqueta/, "a una impresora no se le pide la etiqueta");
   });
 
   await test("chats reales oct-15: seguimientos, visitas, relleno y dirección", async () => {
