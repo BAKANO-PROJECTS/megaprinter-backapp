@@ -1,5 +1,6 @@
 import { BankDetails, bankText } from "../transfer.service";
 import { detectBank } from "../banks";
+import { PRINTERS_DRIVE_REPLY, PRINTERS_INTRO, PRINTERS_MORE_HINT, PRINTERS_MORE_MS, aboutPrinters, isPrinter, printerCatalog, wantsMorePrinters } from "./printers";
 import { DEVICES, LAPTOP_LABEL_HINT, NO_SERVICE_REPLY, PAID_REVIEW_TEXT, REVIEW_PRICE, hasPaidReview, serviceIntro, ServiceEstimate, asksUnsupportedRepair, detectDevice, deviceEmoji, deviceLabel, estimateService, priceText, unsupportedDevice } from "./serviceCatalog";
 import { BotProduct, catalogOverview, money, normalize, productLine, searchProducts } from "./catalog";
 import { Extraction, Extractor } from "./extractor";
@@ -80,6 +81,8 @@ export interface BotState {
   photoMatchId?: string;
   /** Cuando se mostro la ultima lista (ISO): una lista vieja no traba el chat. */
   optionsAt?: string;
+  /** Cuando se mostro el catalogo de impresoras en fotos: "más" manda el Drive. */
+  printersShownAt?: string;
   /** Ultima foto que mando y lo que se vio: "quiero ese producto" la busca en el catalogo. */
   lastImage?: { description: string; searchQuery: string; at: string };
 }
@@ -583,6 +586,15 @@ function showOptions(state: BotState, products: BotProduct[], decision: string, 
     .filter((image) => /^https:\/\//.test(image.url));
   return reply(state, `${intro || "Mira estas opciones que tengo para ti 👇✨"}\n\n${list}\n\n${ask}${outro ? `\n\n${outro}` : ""}`, decision, { images });
 }
+
+/** Todas las impresoras en fotos, lo que pidio primero; "más" manda el Drive (9-dic-2026). */
+function showPrinters(state: BotState, catalog: BotProduct[], decision: string, first: BotProduct[] = [], intro = PRINTERS_INTRO): TurnResult {
+  const result = showOptions(state, printerCatalog(catalog, first), decision, intro, PRINTERS_MORE_HINT);
+  state.printersShownAt = new Date().toISOString();
+  return result;
+}
+
+const printersRecent = (state: BotState) => Boolean(state.printersShownAt) && within(state.printersShownAt!, PRINTERS_MORE_MS);
 
 /** Datos para transferir: la cuenta del banco que nombro o todas las activas. */
 function bankAccountsReply(state: BotState, deps: BotDeps, message: string): TurnResult {
@@ -1191,6 +1203,7 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
     if (item.key === "catalogo") return reply(state, catalogOverview(catalog, deps.storeUrl), "R5:menu_catalogo", { intent: "menu", route: "catalog" });
     const pattern = "categories" in item ? item.categories : /$^/;
     const products = catalog.filter((product) => product.kind !== "service" && pattern.test(normalize(product.category))).sort((a, b) => a.price - b.price);
+    if (products.length && item.key === "impresoras") return showPrinters(state, catalog, "R8:catalogo_impresoras");
     if (products.length) return showOptions(state, products.slice(0, 8), `R5:menu_${item.key}`, `Estas son nuestras ${item.label.replace(/^\S+\s/, "").toLowerCase()} 👇 (de menor a mayor precio)`);
     return reply(state, `Ahora mismo no tengo ${item.label.replace(/^\S+\s/, "").toLowerCase()} en el catálogo 🙈 Escribe *asesor* y una persona te ayuda.`, "R5:menu_vacio");
   }
@@ -1416,6 +1429,12 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
 
   const catalog = await deps.loadCatalog();
   const byId = new Map(catalog.map((product) => [product.id, product]));
+
+  // Ya vio las impresoras en fotos y pide más: la carpeta de Drive (solo impresoras).
+  const printerList = state.options.length > 0 && state.options.every((option) => { const product = byId.get(option.productId); return Boolean(product && isPrinter(product)); });
+  if (printersRecent(state) && !state.cart.length && (wantsMorePrinters(message) || (printerList && extractChoice(message, state.options.length + 1) === state.options.length + 1))) {
+    return reply(state, PRINTERS_DRIVE_REPLY, "R8:catalogo_impresoras_drive");
+  }
 
   // R5: eleccion entre las opciones mostradas ("2", "la segunda", "sí" con una sola opcion).
   if (state.stage === "choosing" && state.options.length) {
@@ -1671,6 +1690,9 @@ Para ver el estado de tu pedido escribe *mi pedido*.`, "R9:saludo");
     const category = MENU.find((item) => CATEGORY_WORDS[item.key]?.test(normalize(message)));
     if (category && "categories" in category && pending === "idle") {
       const products = catalog.filter((product) => product.kind !== "service" && category.categories.test(normalize(product.category))).sort((a, b) => a.price - b.price);
+      if (products.length && category.key === "impresoras") {
+        return printersRecent(state) ? reply(state, PRINTERS_DRIVE_REPLY, "R8:catalogo_impresoras_drive") : showPrinters(state, catalog, "R8:catalogo_impresoras");
+      }
       if (products.length) return showOptions(state, products.slice(0, 8), `R8:catalogo_${category.key}`, `Estas son nuestras ${category.label.replace(/^\S+\s/, "").toLowerCase()} 👇 (de menor a mayor precio)`);
     }
     return reply(state, resume(catalogOverview(catalog, deps.storeUrl)), "R8:catalogo", { intent: "menu", route: "catalog" });
@@ -1679,6 +1701,7 @@ Para ver el estado de tu pedido escribe *mi pedido*.`, "R9:saludo");
   const suggested = extraction.suggestions.map((id) => byId.get(id)).filter((product): product is BotProduct => Boolean(product));
   if (extraction.intent === "pregunta" && extraction.answer) {
     if (suggested.length && pending === "idle") {
+      if (aboutPrinters(suggested)) return showPrinters(state, catalog, "R8:catalogo_impresoras", suggested, extraction.answer);
       return showOptions(state, suggested, "R8:pregunta_con_opciones", extraction.answer);
     }
     return reply(state, resume(extraction.answer), "R8:pregunta");
@@ -1686,6 +1709,7 @@ Para ver el estado de tu pedido escribe *mi pedido*.`, "R9:saludo");
 
   if (extraction.intent === "comprar" || extraction.intent === "pregunta" || (extraction.intent === "otro" && state.stage === "idle")) {
     const found = suggested.length ? suggested : searchProducts(catalog, extraction.searchQuery || message);
+    if (found.length && aboutPrinters(found) && pending === "idle") return showPrinters(state, catalog, "R8:catalogo_impresoras", found);
     if (found.length) return showOptions(state, found, "R8:busqueda");
     if (extraction.intent !== "otro") {
       // Sin pedido a medias: lo que no esta en el catalogo lo atiende un asesor (Johnny, 15-oct).
