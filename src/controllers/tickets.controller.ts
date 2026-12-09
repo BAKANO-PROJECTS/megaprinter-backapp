@@ -6,6 +6,8 @@ import { UserModel } from "../models/user.model";
 import { AlertModel } from "../models/alert.model";
 import { summarizeTicket } from "../services/tickets.service";
 
+const CLOSED_STATUSES = ["entregado", "cancelado"];
+
 /** GET /api/tickets?status=&type=&mine=1 */
 export async function listTickets(req: AdminRequest, res: Response, next: NextFunction) {
   try {
@@ -13,7 +15,15 @@ export async function listTickets(req: AdminRequest, res: Response, next: NextFu
     if (typeof req.query.status === "string" && req.query.status) filter.status = req.query.status;
     if (typeof req.query.type === "string" && req.query.type) filter.type = req.query.type;
     if (req.query.mine === "1" && req.admin?.id) filter.assignedToId = req.admin.id;
-    res.json(await ServiceTicketModel.find(filter).sort({ createdAt: -1 }).limit(300).lean());
+    if (filter.status) return res.json(await ServiceTicketModel.find(filter).sort({ createdAt: -1 }).limit(500).lean());
+    // Antes eran los 300 mas recientes sin importar el estado: un ticket movido a
+    // "En revision" salia del tablero en cuanto entraban 300 nuevos (y "Necesita
+    // atencion" se veia vacia con 13 adentro). Abiertos van todos; cerrados, los ultimos.
+    const [open, closed] = await Promise.all([
+      ServiceTicketModel.find({ ...filter, status: { $nin: CLOSED_STATUSES } }).sort({ createdAt: -1 }).limit(2000).lean(),
+      ServiceTicketModel.find({ ...filter, status: { $in: CLOSED_STATUSES } }).sort({ updatedAt: -1 }).limit(200).lean(),
+    ]);
+    res.json([...open, ...closed]);
   } catch (error) {
     next(error);
   }

@@ -1,6 +1,6 @@
 import { BankDetails, bankText } from "../transfer.service";
 import { detectBank } from "../banks";
-import { DEVICES, ServiceEstimate, detectDevice, deviceEmoji, deviceLabel, estimateService, priceText } from "./serviceCatalog";
+import { DEVICES, LAPTOP_LABEL_HINT, NO_SERVICE_REPLY, ServiceEstimate, asksUnsupportedRepair, detectDevice, deviceEmoji, deviceLabel, estimateService, priceText, unsupportedDevice } from "./serviceCatalog";
 import { BotProduct, catalogOverview, money, normalize, productLine, searchProducts } from "./catalog";
 import { Extraction, Extractor } from "./extractor";
 import { detectPaymentMethod, extractChoice, extractEmail, isGreeting, isNo, isYes, orderNumberIn, wantsCancel, wantsCatalog, wantsHuman, wantsOptOut, wantsTracking, asksIfBot, claimsPaid, wantsService, wantsSupplies, PARTS, asksOnlyHours, asksServicePrice, asksStoreInfo, coordinatesVisit, followsUpCase, isAck, isHesitation, isShortNo, refersToOption, wantsCash, asksContactNumber, looksEnglish, asksCanonWarranty } from "./intents";
@@ -532,7 +532,7 @@ const TECH_WORDS =
   /\b(teclados?|mouse|raton|audifonos?|auriculares?|parlantes?|bocinas?|cables?|cargador(es)?|adaptador(es)?|memorias?|discos?|ssd|usb|pendrive|tablets?|celular(es)?|telefonos?|tv|televisor|proyector(es)?|ups|router|modem|switch|mochilas?|fundas?|forros?|carcasas?|pantallas?|placa|tarjeta (madre|grafica|de video)|procesador(es)?|webcam|camara web|microfonos?|scanner|escaner|toner|tinta|papel|resma|repuestos?|accesorios?|ergonomic\w*|gamer|bateria|baterias)\b/;
 
 const SERVICE_INFO =
-  "Claro! 🛠️ Reparamos y damos mantenimiento a laptops, computadoras, impresoras, monitores y cámaras. El *diagnóstico es sin costo* y el técnico te confirma el precio antes de reparar.";
+  "Claro! 🛠️ Reparamos y damos mantenimiento a impresoras, laptops y PC. El *diagnóstico es sin costo* y el técnico te confirma el precio antes de reparar.";
 
 const FOLLOW_UP_REPLY =
   "Te paso con una persona del equipo para que revise tu caso 🙌 Ellos tienen el detalle de tu equipo o tu compra y en breve te escriben por aquí 💙";
@@ -667,8 +667,6 @@ const ISSUE_EXAMPLES: Record<string, string> = {
   impresora: "no imprime, sale con rayas, se atasca el papel",
   laptop: "no enciende, está lenta, se calienta",
   pc: "no enciende, está lenta, tiene virus",
-  monitor: "no da imagen, tiene líneas",
-  camara: "no graba, no se ve en el celular",
 };
 
 const TICKET_STAGES: Stage[] = ["ticket_name", "ticket_device", "ticket_option", "ticket_issue", "ticket_confirm"];
@@ -764,6 +762,13 @@ export function asksPartsQuote(text: string) {
 /** Marca de laptop + pieza de laptop: es una laptop aunque no lo diga ("pantalla de una Dell"). */
 const LAPTOP_BRANDS = /\b(dell|lenovo|asus|acer|toshiba|hp|huawei|msi|macbook|mac|apple|samsung|vaio|thinkpad|ideapad|vivobook|inspiron|latitude|pavilion|aspire)\b/;
 const LAPTOP_PART_WORDS = /\b(pantallas?|display|teclados?|baterias?|bisagras?|cargador(es)?|touchpad|pin de carga|carcasa)\b/;
+
+/** Servicio o repuesto de una laptop: hace falta el modelo exacto de la etiqueta. */
+function isLaptopTicket(state: BotState) {
+  if (state.ticket.device === "laptop") return true;
+  const value = normalize(`${state.ticket.issue} ${state.ticket.photoNote || ""}`);
+  return state.ticket.tag === PARTS_TAG && (LAPTOP_BRANDS.test(value) || /\b(laptops?|portatil|notebook)\b/.test(value));
+}
 
 export function inferDevice(text: string): string {
   const direct = detectDevice(text);
@@ -916,6 +921,12 @@ async function handleTicketStep(state: BotState, message: string, deps: BotDeps)
   }
   if (state.stage === "ticket_device") {
     const choice = extractChoice(text, DEVICES.length);
+    const unsupported = choice ? "" : unsupportedDevice(text);
+    if (unsupported) {
+      state.stage = state.ticket.stageBefore || "idle";
+      state.ticket = { type: "", device: "", issue: "", stageBefore: "idle" };
+      return reply(state, NO_SERVICE_REPLY(unsupported), "R10:servicio_no_ofrecido");
+    }
     // "Para fin de semana", "?", "Mmm, entiendo": no es un equipo; se pregunta una vez mas (chats reales oct-15).
     if (!choice && !inferDevice(text) && !(state.ticket.deviceTries || 0)) {
       state.ticket.deviceTries = 1;
@@ -941,7 +952,7 @@ async function handleTicketStep(state: BotState, message: string, deps: BotDeps)
         tag: PARTS_TAG,
         issue: `${part.charAt(0).toUpperCase()}${part.slice(1)} para ${deviceLabel(state.ticket.device).toLowerCase()}${brand ? ` ${brand.charAt(0).toUpperCase()}${brand.slice(1)}` : ""}${state.ticket.issue ? ` (${state.ticket.issue})` : ""}`.slice(0, 500),
       };
-      return askTicketNext(state, deps, "R10:ticket_cotizar_repuesto", "Dale! Te cotizamos el repuesto 🔧 Si tienes el modelo exacto (sale en la etiqueta de abajo del equipo), mándamelo o envíame una foto 📸");
+      return askTicketNext(state, deps, "R10:ticket_cotizar_repuesto", `Dale! Te cotizamos el repuesto 🔧 ${state.ticket.device === "laptop" ? LAPTOP_LABEL_HINT : "Si tienes el modelo exacto (sale en la etiqueta de abajo del equipo), mándamelo o envíame una foto 📸"}`);
     }
     if (wantsShop) {
       state.ticket.mode = "taller";
@@ -980,9 +991,10 @@ async function handleTicketStep(state: BotState, message: string, deps: BotDeps)
         photos: state.ticket.photos || [],
       });
       const kind = state.ticket.tag === PARTS_TAG ? "cotización de repuesto" : state.ticket.type === "suministros" ? "solicitud de suministros" : "ticket de servicio técnico";
+      const labelHint = isLaptopTicket(state) && !state.ticket.photos?.length ? `\n\n${LAPTOP_LABEL_HINT}` : "";
       state.stage = "idle";
       state.ticket = createInitialState().ticket;
-      return toHuman(state, `Listo! ✅ Tu ${kind} *${ticketNumber}* quedó registrado 🙌\n\nEn breve un asesor tomará el chat para ayudarte 💙`, "R10:ticket_creado");
+      return toHuman(state, `Listo! ✅ Tu ${kind} *${ticketNumber}* quedó registrado 🙌${labelHint}\n\nEn breve un asesor tomará el chat para ayudarte 💙`, "R10:ticket_creado");
     }
     // Solo se agrega al ticket lo que cuenta del problema ("tambien se calienta").
     // Otra cosa ("voy a su local", "precio de la L3350") deja el ticket y se atiende normal:
@@ -1292,6 +1304,12 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
   // "Cambio de pantalla de una Dell": pieza de laptop/PC que se instala → servicio con las dos opciones (taller o repuesto).
   const partSwap = Boolean(partRequest(message)) && !PARTS.test(normalized) && ["laptop", "pc"].includes(inferDevice(message));
   const serviceAsked = (wantsService(message) || partSwap) && !claimsPaid(message) && !aboutPayment;
+  // Monitores, camaras, TV y linea blanca: no se les da servicio tecnico (9-dic-2026).
+  const unsupported = claimsPaid(message) || aboutPayment ? "" : asksUnsupportedRepair(message, serviceAsked);
+  if (unsupported) {
+    state.options = [];
+    return reply(state, NO_SERVICE_REPLY(unsupported), "R10:servicio_no_ofrecido");
+  }
   // "impresora de tinta continua" es un producto; "tinta para mi Epson" o "toner" son suministros.
   const explicitSupplies = /\b(suministros?|toner|cartuchos?|botellas?|repuestos?|consumibles?)\b/.test(normalized) || PARTS.test(normalized);
   // Con una lista a la vista, un pedido nuevo de varias palabras ("El juego de tintas de la impresora Epson") tambien cuenta (oct-15).
