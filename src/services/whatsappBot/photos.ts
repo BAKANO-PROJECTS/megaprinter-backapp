@@ -24,13 +24,13 @@ const toNumber = (phone: string) => phone.replace(/@.*$/, "").replace(/\D/g, "")
 
 type Photo = { url: string; caption: string };
 
-export async function sendProductPhotos(phone: string, images: Photo[]): Promise<Photo[]> {
+export async function sendProductPhotos(phone: string, images: Photo[], budgetMs = 12000): Promise<Photo[]> {
   // Numeros de simulacion (+5939900000xx): nunca se manda nada real por WhatsApp.
   if (!photosEnabled() || !images.length || !toNumber(phone) || isTestPhone(phone)) return images;
   const startedAt = Date.now();
   // En orden (la foto 1 antes que la 2) y con tope de tiempo: BuilderBot espera la respuesta del flujo.
   for (const [index, image] of images.entries()) {
-    if (Date.now() - startedAt > 12000) return images.slice(index);
+    if (Date.now() - startedAt > budgetMs) return images.slice(index);
     try {
       await axios.post(
         `https://app.builderbot.cloud/api/v2/${PROJECT()}/messages`,
