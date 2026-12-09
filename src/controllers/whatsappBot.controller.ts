@@ -787,7 +787,8 @@ export async function whatsappBotTransferReceipt(req: Request, res: Response) {
   const body = input(req);
   // Sin archivo pero con texto ("¿cuanto era?"): se atiende como conversacion normal.
   // Un evento de video/audio sin URL tambien pasa: el turno responde que no se procesa.
-  if (!readMediaUrl(body) && !readMessage(body) && !mediaEventKind(body)) {
+  const voiceText = clean(body?.voiceText) || clean(body?.aiVoice);
+  if (!readMediaUrl(body) && !readMessage(body) && !mediaEventKind(body) && !voiceText) {
     return res.json({ ...BOT_FALLBACK, success: false, message: "Uy, no logré abrir tu archivo 😕 Me reenvías la foto? 📸" });
   }
   return whatsappBotTurn(req, res);
