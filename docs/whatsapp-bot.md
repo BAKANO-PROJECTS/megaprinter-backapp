@@ -193,13 +193,15 @@ Nunca una Rule hacia el mismo flujo (bucle). Los flujos destino no llevan Rules.
 **Notas de voz (5-nov-2026):** Mila escucha los audios. El backend descarga el archivo, lo transcribe con Gemini
 (`transcribeAudio`) y atiende el texto como si el cliente lo hubiera escrito. En la bitácora y en el historial queda
 como `🎤 lo que dijo`, así el aprendizaje también lo revisa. Si no se pudo transcribir, pide repetirlo o escribirlo.
-En BuilderBot hace falta un flujo **🎤 Nota de voz** con el evento NOTA DE VOZ que llame a `/media` con el mismo body
-de siempre (`urlTempFile = {urlTempFile}`) y envíe `{message}`.
+En BuilderBot hace falta un flujo **🎤 Nota de voz** con el evento NOTA DE VOZ, "Transcribir audio" encendido, y una
+Petición HTTP `POST` a `/media` (Body con campos, RAW apagado): `rawMessage = {body}`, `phone = {from}`,
+`history = {history}`, `urlTempFile = {urlTempFile}` y **`voiceText = {aiVoice}`**; Respuesta "Enviar al cliente" con `{message}`.
+Desde el 9-dic-2026 el backend usa `voiceText` tal cual (no vuelve a transcribir); si llega vacío, transcribe el archivo con Gemini.
 Endpoints extra disponibles: `/search-order`, `/media` (alias `/transfer-receipt`).
 
 ## Menú principal y aviso del asesor
 
-El saludo muestra un menú numerado: *1* Impresoras · *2* Laptops y computadoras · *3* Monitores · *4* Cámaras ·
+El saludo muestra un menú numerado: *1* Impresoras · *2* Laptops y computadoras · *3* Monitores · *4* Cámaras (se venden; servicio técnico solo para impresoras, laptops y PC) ·
 *5* Servicio técnico · *6* Suministros · *7* Cotización de repuestos (ticket con la etiqueta automática *Cotización de repuestos*) · *8* Catálogo · *9* Hablar con un asesor. Con el menú a la vista, el número
 elige (las categorías muestran los productos de menor a mayor precio); "menú" lo vuelve a mostrar. El cliente
 también puede escribir lo que busca o mandar una foto.
