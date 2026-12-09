@@ -467,6 +467,9 @@ type TurnOutcome = TurnResult & { duplicated?: boolean; heard?: string };
 
 /** Nota de voz: se descarga y se transcribe para atenderla como texto. "" si no es audio o no se pudo. */
 async function hearVoiceNote(body: any, mediaUrl: string) {
+  // BuilderBot ya transcribe la nota de voz ("Transcribir audio" → {aiVoice}): se usa tal cual (9-dic-2026).
+  const transcribed = clean(body?.voiceText) || clean(body?.aiVoice);
+  if (transcribed) return transcribed.slice(0, 1500);
   if (!mediaUrl || !geminiEnabled() || /\.(jpe?g|png|webp|gif|pdf)(\?|$)/i.test(mediaUrl)) return "";
   try {
     if (mediaEventKind(body) !== "audio" && (await probeMediaKind(mediaUrl)) !== "audio") return "";
