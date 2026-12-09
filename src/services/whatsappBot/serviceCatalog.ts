@@ -13,9 +13,40 @@ export const DEVICES = [
   { key: "impresora", label: "Impresora", emoji: "🖨️", words: ["impresora", "impresoras", "multifuncion", "plotter", "epson", "canon", "brother", "ricoh", "kyocera"] },
   { key: "laptop", label: "Laptop", emoji: "💻", words: ["laptop", "laptops", "portatil", "notebook", "macbook"] },
   { key: "pc", label: "PC o all in one", emoji: "🖥️", words: ["pc", "computadora", "computador", "cpu", "escritorio", "all in one", "aio", "torre"] },
-  { key: "monitor", label: "Monitor", emoji: "🖥️", words: ["monitor", "monitores"] },
-  { key: "camara", label: "Cámaras de seguridad", emoji: "📹", words: ["camara", "camaras", "dvr", "nvr", "cctv"] },
 ] as const;
+
+/**
+ * Megaprinter SOLO da servicio tecnico a impresoras, laptops y PC (Diego, 9-dic-2026).
+ * Monitores, camaras, televisores y linea blanca no: el bot lo dice con amabilidad
+ * en vez de abrir un ticket que nadie puede atender.
+ */
+const NO_SERVICE = [
+  { label: "monitores", words: /\bmonitor(es)?\b/ },
+  { label: "cámaras de seguridad", words: /\b(camaras?|dvr|nvr|cctv)\b/ },
+  { label: "televisores", words: /\b(tv|tele|televisor(es)?|televisiones?|smart ?tv)\b/ },
+  {
+    label: "línea blanca",
+    words: /\b(linea blanca|refri\w*|nevera|congelador\w*|lavadora\w*|secadora\w*|cocina|horno|microondas|licuadora\w*|aire acondicionado|split|calefon|ventilador de pie|electrodomestico\w*)\b/,
+  },
+];
+
+const REPAIR_WORDS = /\b(repar\w*|arregl\w*|servicio|mantenimiento|tecnic[oa]s?|revis\w*|da(n|ñ)ad[oa]|no (prende|enciende|enfria|congela|lava|funciona|da imagen|graba|calienta)|se (dano|daño|apago|quemo))\b/;
+
+/** Pide reparar o revisar un equipo al que no se le da servicio ("reparan refrigeradoras?"). */
+export const asksUnsupportedRepair = (text: string, serviceAsked: boolean) => {
+  const label = unsupportedDevice(text);
+  return label && (serviceAsked || REPAIR_WORDS.test(normalize(text))) ? label : "";
+};
+
+/** Equipo al que NO se le da servicio, si el mensaje habla de uno y no de una impresora, laptop o PC. */
+export function unsupportedDevice(text: string): string {
+  const value = normalize(text);
+  if (detectDevice(text)) return "";
+  return NO_SERVICE.find((item) => item.words.test(value))?.label || "";
+}
+
+export const NO_SERVICE_REPLY = (label: string) =>
+  `Uy, lo siento 🙏 No hacemos servicio técnico de ${label}. Solo reparamos y damos mantenimiento a *impresoras, laptops y PC* 🛠️ Si tienes alguno de esos equipos, con gusto te ayudo 💙`;
 
 export type DeviceKey = (typeof DEVICES)[number]["key"];
 
@@ -52,17 +83,12 @@ const RULES: PriceRule[] = [
   { device: "*", key: "upgrade", label: "Instalación de SSD o RAM (más la pieza)", words: ["ssd", "ram", "memoria", "disco", "ampliar", "mejorar"], min: 10, max: 20 },
   { device: "pc", key: "no_enciende", label: "No enciende (fuente o placa)", words: ["no enciende", "no prende", "no arranca", "fuente", "placa"], min: 35, max: 90 },
   { device: "*", key: "mantenimiento", label: "Mantenimiento interno y limpieza", words: ["mantenimiento", "limpieza", "calienta", "ventilador", "ruido", "polvo"], min: 20, max: 35 },
-  { device: "monitor", key: "monitor", label: "Revisión de monitor", words: ["no enciende", "pantalla", "lineas", "parpadea", "no da imagen"], min: 30, max: 80 },
-  { device: "camara", key: "instalacion", label: "Instalación de cámaras (por cámara)", words: ["instalar", "instalacion", "poner", "colocar"], min: 25, max: 40 },
-  { device: "camara", key: "camara_revision", label: "Revisión del sistema de cámaras", words: ["no graba", "no se ve", "sin imagen", "app", "celular", "revision"], min: 20, max: 35 },
 ];
 
 const DEFAULTS: Record<DeviceKey, { label: string; min: number; max: number }> = {
   impresora: { label: "Revisión de impresora", min: 15, max: 35 },
   laptop: { label: "Revisión de laptop", min: 20, max: 60 },
   pc: { label: "Revisión de PC", min: 15, max: 50 },
-  monitor: { label: "Revisión de monitor", min: 30, max: 80 },
-  camara: { label: "Revisión de cámaras", min: 20, max: 40 },
 };
 
 export interface ServiceEstimate {
@@ -94,3 +120,11 @@ export const priceText = (estimate: ServiceEstimate) =>
     : estimate.priceMin === estimate.priceMax
       ? `desde *$${estimate.priceMin.toFixed(2)}*`
       : `*$${estimate.priceMin} – $${estimate.priceMax}*`;
+
+/**
+ * Laptop: para cotizar el repuesto o el servicio exacto el asesor necesita el
+ * modelo, que casi nadie sabe de memoria. Se pide la foto de la etiqueta y se
+ * explica donde esta (pedido de Diego, 9-dic-2026).
+ */
+export const LAPTOP_LABEL_HINT =
+  "📸 Para darte el precio exacto, mándame una *foto de la etiqueta de tu laptop*: dale la vuelta y está *en la parte de abajo*, es un sticker con la marca, el *modelo* (por ejemplo HP 15-dy2xxx o Lenovo IdeaPad 3 15ITL6) y el número de serie. En algunas viene *debajo de la batería* o en el borde de la pantalla. Si está borrosa o no la encuentras, mándame foto del equipo y te ayudamos 🙌";
