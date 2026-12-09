@@ -128,3 +128,20 @@ export const priceText = (estimate: ServiceEstimate) =>
  */
 export const LAPTOP_LABEL_HINT =
   "📸 Para darte el precio exacto, mándame una *foto de la etiqueta de tu laptop*: dale la vuelta y está *en la parte de abajo*, es un sticker con la marca, el *modelo* (por ejemplo HP 15-dy2xxx o Lenovo IdeaPad 3 15ITL6) y el número de serie. En algunas viene *debajo de la batería* o en el borde de la pantalla. Si está borrosa o no la encuentras, mándame foto del equipo y te ayudamos 🙌";
+
+/** Laptop y CPU/PC: la revision cuesta $10 (pedido de Diego, 9-dic-2026). Impresoras siguen sin costo. */
+export const PAID_REVIEW_DEVICES = ["laptop", "pc"];
+export const REVIEW_PRICE = 10;
+export const hasPaidReview = (device: string) => PAID_REVIEW_DEVICES.includes(device);
+
+/** "Buenos días", "Buenas tardes" o "Buenas noches" segun la hora de Ecuador. */
+export function greetingNow(now = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/Guayaquil" }).format(now));
+  return hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches";
+}
+
+export const PAID_REVIEW_TEXT = (now?: Date) =>
+  `${greetingNow(now)} 😊 Sí, sí tenemos servicio técnico 🛠️ La revisión tiene un costo de *$${REVIEW_PRICE}*. Una vez que el técnico tenga el diagnóstico completo, un asesor se comunicará contigo para darte los valores o costos de la reparación 💙`;
+
+/** Primera respuesta al pedir servicio tecnico, segun el equipo que ya se sabe. */
+export const serviceIntro = (device: string) => (hasPaidReview(device) ? PAID_REVIEW_TEXT() : "Claro! Te ayudo con el servicio técnico 🛠️");
