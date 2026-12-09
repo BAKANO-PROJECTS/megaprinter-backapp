@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { priceFor } from "../services/pricing";
 import { PAYPHONE_APPROVED, applyPayphoneResult, confirmPayphoneTransaction } from "../services/payphone.service";
 import { ORDER_SOURCES, ORDER_STATUSES, OrderModel, OrderSource, OrderStatus } from "../models/order.model";
 import { AdminRequest } from "../middlewares/admin.middleware";
@@ -130,8 +131,9 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
       return res.status(400).json({ error: "El pago por transferencia no está disponible" });
     }
 
-    const totalAmount = computeTotal(items);
     const paymentSource = source as OrderSource;
+    // Con tarjeta se suma el 8%; efectivo, transferencia y WhatsApp van al precio publicado.
+    const { subtotalAmount, cardSurcharge, totalAmount } = priceFor(computeTotal(items), paymentSource === "payphone");
 
     const order = await OrderModel.create({
       customerName: String(customerName).trim(),
@@ -140,6 +142,8 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
       address: address ? String(address).trim() : "",
       items,
       totalAmount,
+      subtotalAmount,
+      cardSurcharge,
       source: paymentSource,
       channel: "web",
       clientTransactionId: clientTransactionId || "",
@@ -170,6 +174,8 @@ export async function createOrder(req: Request, res: Response, next: NextFunctio
       // Enlace privado de pago (/pagar/:token) para transferencias y Payphone.
       paymentToken: order.paymentToken,
       totalAmount,
+      subtotalAmount,
+      cardSurcharge,
       whatsappLink: `https://wa.me/${whatsappNumber}?text=${waText}`,
     });
   } catch (error) {
