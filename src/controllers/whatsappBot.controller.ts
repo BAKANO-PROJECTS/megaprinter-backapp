@@ -13,7 +13,7 @@ import { createServiceTicket } from "../services/tickets.service";
 import { createAlert } from "../services/alerts.service";
 import { logBotEvent } from "../services/whatsappBot/activity";
 import { applyTeamRules, naturalize } from "../services/whatsappBot/voice";
-import { sendProductPhotos } from "../services/whatsappBot/photos";
+import { photosEnabled, sendProductPhotos } from "../services/whatsappBot/photos";
 import { waitUntil } from "@vercel/functions";
 import { learnFromChat } from "../services/botLearning.service";
 import { NOT_UNDERSTOOD } from "../services/attentionReport.service";
@@ -766,7 +766,16 @@ export async function whatsappBotTurn(req: Request, res: Response) {
     if (trigger) waitUntil(learnFromChat(phone, trigger));
 
     // Fotos como imagen de WhatsApp antes del texto; las que no salgan van como link en el mensaje.
-    if (result?.images?.length && !(result as any).duplicated) result.images = await sendProductPhotos(phone, result.images);
+    if (result?.images?.length && !(result as any).duplicated) {
+      result.images = await sendProductPhotos(phone, result.images);
+      // Catalogo largo (las 22 impresoras): las que no alcanzaron siguen saliendo despues de responder,
+      // como imagen y no como link (9-dic-2026).
+      if (result.images.length > 3 && photosEnabled()) {
+        const pending = result.images;
+        result.images = [];
+        waitUntil(sendProductPhotos(phone, pending, 150000).then((left) => left.length && console.warn(`[bot] ${phone} 📷 ${left.length} fotos sin enviar`)));
+      }
+    }
     res.json(toBotResponse(result));
   } catch (error) {
     console.error(`[bot] ${phone} /${endpoint} ❌ ERROR | 👤 ${oneLine(message)} |`, error);
