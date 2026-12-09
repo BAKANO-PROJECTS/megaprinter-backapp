@@ -14,6 +14,7 @@ import { createAlert } from "../services/alerts.service";
 import { logBotEvent } from "../services/whatsappBot/activity";
 import { applyTeamRules, naturalize } from "../services/whatsappBot/voice";
 import { photosEnabled, sendProductPhotos } from "../services/whatsappBot/photos";
+import { priceFor } from "../services/pricing";
 import { waitUntil } from "@vercel/functions";
 import { learnFromChat } from "../services/botLearning.service";
 import { NOT_UNDERSTOOD } from "../services/attentionReport.service";
@@ -249,8 +250,12 @@ async function createBotOrder(phone: string, state: BotState): Promise<CreatedOr
     .map((line) => ({ name: byId.get(line.productId)!.name, price: byId.get(line.productId)!.price, quantity: line.quantity }));
   if (!items.length) throw new Error("Ningun producto del carrito sigue activo");
 
-  const totalAmount = Math.round(items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
   const source = sourceFor(state.paymentMethod);
+  // Con tarjeta se suma el 8% (9-dic-2026); transferencia va al precio publicado.
+  const { subtotalAmount, cardSurcharge, totalAmount } = priceFor(
+    items.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    source === "payphone",
+  );
   const order = await OrderModel.create({
     customerName: state.customerName,
     customerEmail: state.customerEmail,
@@ -258,6 +263,8 @@ async function createBotOrder(phone: string, state: BotState): Promise<CreatedOr
     address: state.address,
     items,
     totalAmount,
+    subtotalAmount,
+    cardSurcharge,
     source,
     channel: "whatsapp_bot",
     whatsappPhone: isLid(phone) ? "" : phone,
