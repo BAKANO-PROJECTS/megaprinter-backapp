@@ -1198,8 +1198,13 @@ async function main() {
 
   await test("audios de Johnny 15-oct: sin precios de reparación y lo que no está en catálogo va a un asesor", async () => {
     const price = (await conversation(fakeDeps(), ["cuanto cuesta la revisión de mi laptop"]))[0];
-    assert.match(price.reply, /sin costo/);
-    assert.doesNotMatch(price.reply, /\$/, "sin valores");
+    // 9-dic-2026: la revisión de laptop y PC cuesta $10; la reparación sigue sin precio.
+    assert.match(price.reply, /revisión tiene un costo de \*\$10\*/);
+    assert.doesNotMatch(price.reply.replace("$10", ""), /\$/, "sin valores de reparación");
+    const printer = (await conversation(fakeDeps(), ["cuanto cuesta la revisión de mi impresora"]))[0];
+    assert.match(printer.reply, /sin costo/);
+    const cpu = (await conversation(fakeDeps(), ["tienen servicio técnico para cpu?"]))[0];
+    assert.match(cpu.reply, /(Buenos días|Buenas tardes|Buenas noches) 😊 Sí, sí tenemos servicio técnico[\s\S]*\$10[\s\S]*asesor se comunicará contigo/);
     const fake = fakeDeps();
     fake.deps.extract = async (message) => ({ ...(await heuristicExtract(message, {} as any)), intent: "fuera_de_tema" });
     const keyboard = (await conversation(fake, ["Ando buscado un teclado ergonómico"]))[0];
