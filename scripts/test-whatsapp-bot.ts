@@ -146,6 +146,9 @@ async function main() {
     assert.equal(last.route, "checkoutCard");
     assert.equal(last.paymentLink, "https://megaprinter.ec/pagar/tok");
     assert.match(last.reply, /pagar\/tok/);
+    // 9-dic-2026: con tarjeta se suma el 8% y se dice en el resumen y en el link.
+    assert.match(results[5].reply, /Con tarjeta: \*\$970\.92\* \(incluye 8%/, "Dell $899 + 8%");
+    assert.match(last.reply, /incluye 8% por pago con tarjeta/);
     assert.equal(fake.created[0].address, "Retiro en tienda");
     assert.equal(fake.created[0].cart[0].productId, "p2");
   });
@@ -1029,6 +1032,15 @@ async function main() {
     const asked = await conversation(deps(), ["tienen la impresora epson l3250?"]);
     assert.equal(asked[0].decision, "R8:catalogo_impresoras", "preguntar por una impresora muestra todas");
     assert.equal(asked[0].state.options[0].productId, "p3", "la que pidió va primero");
+    // Chat real 9-dic-2026: el saludo se comía el pedido y salía el menú.
+    for (const greeting of ["Holaaa tienen impresoras epson", "hola buenas tardes, tienen impresoras?", "Buenos días quiero una impresora"]) {
+      const [turn] = await conversation(deps(), [greeting]);
+      assert.equal(turn.decision, "R8:catalogo_impresoras", greeting);
+    }
+    const hiLaptop = await conversation(deps(), ["hola tienen laptops dell?"]);
+    assert.notEqual(hiLaptop[0].decision, "R9:saludo", "el saludo con un pedido no manda el menú");
+    const justHi = await conversation(deps(), ["Holaaa buenas tardes"]);
+    assert.match(justHi[0].reply, /\*1\.\* 🖨️ Impresoras/, "un saludo solo sí muestra el menú");
     const laptops = await conversation(deps(), ["hola", "2", "tienes más?"]);
     assert.notEqual(laptops[2].decision, "R8:catalogo_impresoras_drive", "el Drive es solo de impresoras");
     const quantity = await conversation(deps(), ["hola", "1", "1", "quiero 2 más"]);

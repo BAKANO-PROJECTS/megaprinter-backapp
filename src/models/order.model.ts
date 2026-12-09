@@ -60,6 +60,9 @@ const orderSchema = new Schema(
     address: { type: String, default: "", trim: true },
     items: [{ name: String, price: Number, quantity: Number }],
     totalAmount: { type: Number, required: true, min: 0 },
+    // Precio en efectivo o transferencia y el 8% que se suma con tarjeta (9-dic-2026).
+    subtotalAmount: { type: Number, default: null },
+    cardSurcharge: { type: Number, default: 0 },
     source: { type: String, enum: ORDER_SOURCES, required: true },
     channel: { type: String, enum: ORDER_CHANNELS, default: "web" },
     // Telefono E.164 del chat de WhatsApp que creo el pedido.

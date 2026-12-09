@@ -1,5 +1,6 @@
 import { BankDetails, bankText } from "../transfer.service";
 import { detectBank } from "../banks";
+import { CARD_SURCHARGE_LABEL, cardTotal } from "../pricing";
 import { PRINTERS_DRIVE_REPLY, PRINTERS_INTRO, PRINTERS_MORE_HINT, PRINTERS_MORE_MS, aboutPrinters, isPrinter, printerCatalog, wantsMorePrinters } from "./printers";
 import { DEVICES, LAPTOP_LABEL_HINT, NO_SERVICE_REPLY, PAID_REVIEW_TEXT, REVIEW_PRICE, hasPaidReview, serviceIntro, ServiceEstimate, asksUnsupportedRepair, detectDevice, deviceEmoji, deviceLabel, estimateService, priceText, unsupportedDevice } from "./serviceCatalog";
 import { BotProduct, catalogOverview, money, normalize, productLine, searchProducts } from "./catalog";
@@ -254,7 +255,7 @@ const QUESTIONS: Partial<Record<Stage, string>> = {
   name: "A nombre de quién va tu pedido? 😊 Pásame tu nombre y apellido",
   email: "Y tu correo? 📧 Ahí te llega la confirmación de tu compra",
   address: "A qué dirección y ciudad te lo enviamos? 🚚 Si prefieres retirarlo en la tienda, escríbeme *retiro* 🏪",
-  payment: "Cómo prefieres pagar? 💳\n*1.* Tarjeta (te paso un link seguro de Payphone 🔒)\n*2.* Transferencia bancaria 🏦",
+  payment: `Cómo prefieres pagar? 💳\n*1.* Tarjeta (link seguro de Payphone 🔒, +${CARD_SURCHARGE_LABEL})\n*2.* Transferencia bancaria 🏦 (precio publicado)`,
 };
 
 /** Pregunta del paso. En "bank" solo se nombran los bancos: la cuenta se envia cuando elige. */
@@ -295,7 +296,7 @@ const VIDEO_REPLY =
 const AUDIO_REPLY = "No logré escuchar bien tu audio 🙏 Me lo repites o me escribes lo que necesitas? También puedes mandarme una *foto* de lo que buscas.";
 
 const paymentLabel = (method: BotState["paymentMethod"]) =>
-  method === "card" ? "Tarjeta (link de Payphone)" : method === "transfer" ? "Transferencia bancaria" : "Por definir";
+  method === "card" ? `Tarjeta (link de Payphone, +${CARD_SURCHARGE_LABEL})` : method === "transfer" ? "Transferencia bancaria" : "Por definir";
 
 export const cartTotal = (cart: CartLine[]) => Math.round(cart.reduce((sum, line) => sum + line.price * line.quantity, 0) * 100) / 100;
 
@@ -309,6 +310,8 @@ export function formatSummary(state: BotState, deps?: BotDeps) {
     "",
     cartLines(state.cart),
     `*Total: ${money(cartTotal(state.cart))}*`,
+    // Los precios son en efectivo o transferencia; con tarjeta se suma el 8% (9-dic-2026).
+    ...(state.paymentMethod === "card" ? [`💳 Con tarjeta: *${money(cardTotal(cartTotal(state.cart)))}* (incluye ${CARD_SURCHARGE_LABEL} por pago con tarjeta)`] : []),
     "",
     `👤 ${state.customerName}`,
     `📧 ${state.customerEmail}`,
@@ -334,7 +337,7 @@ function cardInstructions(order: CreatedOrder) {
   return [
     `Listo, tu pedido *${order.orderNumber}* ya está registrado 🎉💙`,
     "",
-    `Paga *${money(order.total)}* con tarjeta en este link seguro de Payphone 🔒👇`,
+    `Paga *${money(order.total)}* con tarjeta (incluye ${CARD_SURCHARGE_LABEL} por pago con tarjeta) en este link seguro de Payphone 🔒👇`,
     order.paymentLink,
     "",
     "Cuando termines de pagar, regresa aquí y escríbeme *pagado* ✅ o mándame la captura del pago 📸 y lo confirmo al toque 💙",
@@ -593,6 +596,12 @@ function showPrinters(state: BotState, catalog: BotProduct[], decision: string, 
   state.printersShownAt = new Date().toISOString();
   return result;
 }
+
+/** Solo saluda ("Hola buenas tardes"): no trae ningun pedido. */
+const pureGreeting = (message: string) =>
+  !normalize(message).replace(/\b(hola+|ola+|estimad[oa]s?|senor(a|ita)?|amig[oa]s?|muy|que|tal|buen(os|as|a)?|dias?|tardes?|noches?|saludos|hey|bendiciones|como|esta|estas|le|va)\b/g, "").replace(/[^a-z0-9]/g, "");
+
+const PRINTER_WORDS = /\b(impresoras?|multifuncion(al|ales)?|plotter)\b/;
 
 const printersRecent = (state: BotState) => Boolean(state.printersShownAt) && within(state.printersShownAt!, PRINTERS_MORE_MS);
 
@@ -1376,6 +1385,17 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
     return askTicketNext(state, deps, serviceAsked ? "R10:servicio_tecnico" : "R10:suministros", intro);
   }
 
+  // "Holaaa tienen impresoras epson": la intencion manda aunque empiece con un saludo; antes
+  // salia el menu (chat real 9-dic-2026). Impresoras → todas en fotos, lo que pidio primero.
+  const browsing = state.stage === "idle" || (state.stage === "choosing" && !printersRecent(state));
+  if (browsing && !state.cart.length && !aboutPayment && PRINTER_WORDS.test(normalized) && !claimsPaid(message) && !wantsTracking(message) && !orderNumberIn(message)) {
+    const catalog = await deps.loadCatalog();
+    if (catalog.some(isPrinter)) return showPrinters(state, catalog, "R8:catalogo_impresoras", searchProducts(catalog, message).filter(isPrinter));
+  }
+  if (printersRecent(state) && !state.cart.length && wantsMorePrinters(message) && state.stage !== "choosing") {
+    return reply(state, PRINTERS_DRIVE_REPLY, "R8:catalogo_impresoras_drive");
+  }
+
   // R3: "pagado" con un pedido de tarjeta: se verifica con Payphone y se confirma.
   if (claimsPaid(message) && state.paymentMethod !== "transfer") {
     const check = await deps.checkCardPayment(state.orderId);
@@ -1486,7 +1506,7 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
 
   // Solo un saludo ("estimada buenas tardes", "Ola buenas tarde"): se saluda sin pasar por la IA
   // (en produccion la IA a veces lo tomaba como algo que no entendia).
-  const onlyGreeting = isGreeting(message) && !normalize(message).replace(/\b(hola+|ola+|estimad[oa]s?|senor(a|ita)?|amig[oa]s?|muy|que|tal|buen(os|as|a)?|dias?|tardes?|noches?|saludos|hey|bendiciones|como|esta|estas|le|va)\b/g, "").replace(/[^a-z0-9]/g, "");
+  const onlyGreeting = isGreeting(message) && pureGreeting(message);
   if (onlyGreeting && state.stage === "idle" && !state.cart.length) return greet(state);
   // Llega de un anuncio sin decir que busca ("Vi la publicación en Facebook", "Vengo de TikTok"): bienvenida con el menu.
   if (state.stage === "idle" && !state.cart.length && /\b(vi (su|la|el|tu) (anuncio|publicacion|video|post)|vengo de|los vi en|por (facebook|tiktok|instagram)|(en|de) (facebook|tiktok|instagram|face|fb|ig))\b/.test(normalize(message)) && !wantsService(message) && !wantsSupplies(message) && normalize(message).split(" ").length <= 8) {
@@ -1723,6 +1743,11 @@ Para ver el estado de tu pedido escribe *mi pedido*.`, "R9:saludo");
   }
 
   // R9: saludo o algo que no se entendio: se retoma el paso pendiente.
+  // "Hola tienen laptops?": el saludo trae un pedido; se busca antes de mandar el menu (9-dic-2026).
+  if (isGreeting(message) && !state.cart.length && !pureGreeting(message)) {
+    const found = searchProducts(catalog, message);
+    if (found.length) return aboutPrinters(found) ? showPrinters(state, catalog, "R8:catalogo_impresoras", found) : showOptions(state, found, "R8:busqueda");
+  }
   if (isGreeting(message) && !state.cart.length) return greet(state);
   if (state.stage === "choosing" && normalize(message).split(" ").length >= 4) {
     // Ya no habla de la lista: se suelta y se ofrece una persona en vez de pedir un numero.
