@@ -1,6 +1,6 @@
 import { BankDetails, bankText } from "../transfer.service";
 import { detectBank } from "../banks";
-import { DEVICES, LAPTOP_LABEL_HINT, NO_SERVICE_REPLY, ServiceEstimate, asksUnsupportedRepair, detectDevice, deviceEmoji, deviceLabel, estimateService, priceText, unsupportedDevice } from "./serviceCatalog";
+import { DEVICES, LAPTOP_LABEL_HINT, NO_SERVICE_REPLY, PAID_REVIEW_TEXT, REVIEW_PRICE, hasPaidReview, serviceIntro, ServiceEstimate, asksUnsupportedRepair, detectDevice, deviceEmoji, deviceLabel, estimateService, priceText, unsupportedDevice } from "./serviceCatalog";
 import { BotProduct, catalogOverview, money, normalize, productLine, searchProducts } from "./catalog";
 import { Extraction, Extractor } from "./extractor";
 import { detectPaymentMethod, extractChoice, extractEmail, isGreeting, isNo, isYes, orderNumberIn, wantsCancel, wantsCatalog, wantsHuman, wantsOptOut, wantsTracking, asksIfBot, claimsPaid, wantsService, wantsSupplies, PARTS, asksOnlyHours, asksServicePrice, asksStoreInfo, coordinatesVisit, followsUpCase, isAck, isHesitation, isShortNo, refersToOption, wantsCash, asksContactNumber, looksEnglish, asksCanonWarranty } from "./intents";
@@ -532,7 +532,7 @@ const TECH_WORDS =
   /\b(teclados?|mouse|raton|audifonos?|auriculares?|parlantes?|bocinas?|cables?|cargador(es)?|adaptador(es)?|memorias?|discos?|ssd|usb|pendrive|tablets?|celular(es)?|telefonos?|tv|televisor|proyector(es)?|ups|router|modem|switch|mochilas?|fundas?|forros?|carcasas?|pantallas?|placa|tarjeta (madre|grafica|de video)|procesador(es)?|webcam|camara web|microfonos?|scanner|escaner|toner|tinta|papel|resma|repuestos?|accesorios?|ergonomic\w*|gamer|bateria|baterias)\b/;
 
 const SERVICE_INFO =
-  "Claro! 🛠️ Reparamos y damos mantenimiento a impresoras, laptops y PC. El *diagnóstico es sin costo* y el técnico te confirma el precio antes de reparar.";
+  `Claro! 🛠️ Reparamos y damos mantenimiento a impresoras, laptops y PC. En laptops y PC la revisión tiene un costo de *$${REVIEW_PRICE}*; en impresoras el diagnóstico es sin costo. Cuando el técnico tenga el diagnóstico completo, un asesor te confirma los valores de la reparación.`;
 
 const FOLLOW_UP_REPLY =
   "Te paso con una persona del equipo para que revise tu caso 🙌 Ellos tienen el detalle de tu equipo o tu compra y en breve te escriben por aquí 💙";
@@ -543,8 +543,11 @@ const FOLLOW_UP_REPLY =
  * precio cambia el cliente se confunde ("me dijeron otro valor"). El rango
  * referencial solo queda en el ticket para el equipo.
  */
-function servicePriceText(_message: string, _catalog: BotProduct[]) {
-  return "El diagnóstico es *sin costo* 🙌 El precio de la reparación te lo confirma un asesor después de que el técnico revise tu equipo.";
+function servicePriceText(message: string, _catalog: BotProduct[]) {
+  const device = inferDevice(message);
+  if (hasPaidReview(device)) return PAID_REVIEW_TEXT();
+  if (device === "impresora") return "El diagnóstico de la impresora es *sin costo* 🙌 El precio de la reparación te lo confirma un asesor después de que el técnico la revise.";
+  return `En laptops y PC la revisión tiene un costo de *$${REVIEW_PRICE}*; en impresoras el diagnóstico es *sin costo* 🙌 Cuando el técnico tenga el diagnóstico completo, un asesor te confirma los valores de la reparación.`;
 }
 
 /** Pregunta por lo que falta (o muestra el resumen), con un prefijo opcional. */
@@ -823,7 +826,9 @@ function ticketSummary(state: BotState, deps: BotDeps, catalog: BotProduct[]) {
     `${deviceEmoji(state.ticket.device)} Equipo: ${deviceLabel(state.ticket.device)}`,
     `📝 Problema: ${state.ticket.issue}`,
     ...(state.customerName ? [`👤 ${state.customerName}`] : []),
-    "_El diagnóstico es sin costo; el precio te lo confirma un asesor después de revisar el equipo._",
+    hasPaidReview(state.ticket.device)
+      ? `_La revisión tiene un costo de $${REVIEW_PRICE}; cuando el técnico tenga el diagnóstico completo, un asesor te confirma los valores de la reparación._`
+      : "_El diagnóstico es sin costo; el precio te lo confirma un asesor después de revisar el equipo._",
     "",
     "La registro y te paso con un asesor? Respóndeme *sí* ✅",
   ].join("\n");
@@ -845,7 +850,7 @@ async function askTicketNext(state: BotState, deps: BotDeps, decision: string, p
       join(
         [
           `Para la ${part} de ${equipo} tengo dos opciones 👇`,
-          `*1.* 🛠️ Cambio en nuestro taller: conseguimos la ${part} y la instalamos (el diagnóstico es sin costo)`,
+          `*1.* 🛠️ Cambio en nuestro taller: conseguimos la ${part} y la instalamos (la revisión cuesta $${REVIEW_PRICE})`,
           `*2.* 🧾 Cotización de repuesto: te cotizamos solo la ${part}`,
           "",
           "Cuál prefieres? Respóndeme *1* o *2*",
@@ -935,7 +940,7 @@ async function handleTicketStep(state: BotState, message: string, deps: BotDeps)
     }
     state.ticket.device = choice ? DEVICES[choice - 1].key : inferDevice(text) || text.slice(0, 60);
     if (!state.ticket.issue && detectDevice(text) && describesProblem(text)) state.ticket.issue = text.slice(0, 500);
-    return askTicketNext(state, deps, "R10:ticket_equipo");
+    return askTicketNext(state, deps, "R10:ticket_equipo", hasPaidReview(state.ticket.device) ? PAID_REVIEW_TEXT() : "");
   }
   if (state.stage === "ticket_option") {
     const value = normalize(text);
@@ -1353,7 +1358,7 @@ export async function handleTurn(previous: BotState, input: TurnInput, deps: Bot
     const intro = serviceAsked
       ? wantsInfo
         ? SERVICE_INFO
-        : "Claro! Te ayudo con el servicio técnico 🛠️"
+        : serviceIntro(state.ticket.device)
       : "Claro! Te ayudo con los suministros 🧴";
     return askTicketNext(state, deps, serviceAsked ? "R10:servicio_tecnico" : "R10:suministros", intro);
   }
@@ -1632,7 +1637,7 @@ Para ver el estado de tu pedido escribe *mi pedido*.`, "R9:saludo");
     if (extraction.intent === "servicio_tecnico") {
       // El mensaje completo: la busqueda de la IA pierde la pieza y la marca ("cambio de pantalla de una Dell").
       startTicket(state, "servicio_tecnico", partRequest(message) || inferDevice(message) ? message : extraction.searchQuery || message);
-      return askTicketNext(state, deps, "R10:servicio_ia", "Claro! Te ayudo con el servicio técnico 🛠️");
+      return askTicketNext(state, deps, "R10:servicio_ia", serviceIntro(state.ticket.device));
     }
     if (extraction.intent === "suministros") {
       const asked = extraction.searchQuery || message;
