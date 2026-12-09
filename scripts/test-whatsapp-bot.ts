@@ -119,7 +119,7 @@ async function main() {
       { media: "https://files.builderbot.app/tmp/abc.jpg" },
     ]);
     const [, search, chosen, , , , payment, confirmed, receipt] = results;
-    assert.equal(search.decision, "R8:busqueda");
+    assert.equal(search.decision, "R8:catalogo_impresoras", "una impresora muestra todo el catálogo de impresoras");
     assert.match(search.reply, /Epson L3250/);
     assert.equal(chosen.state.cart[0].productId, "p3");
     assert.equal(payment.step, "confirm");
@@ -455,7 +455,7 @@ async function main() {
 
   await test("'impresora de tinta continua' busca productos, no suministros; 'no funciona el link' no es servicio", async () => {
     const product = (await conversation(fakeDeps(), ["busco impresora de tinta continua"]))[0];
-    assert.equal(product.decision, "R8:busqueda");
+    assert.equal(product.decision, "R8:catalogo_impresoras");
     const link = (await conversation(fakeDeps(), ["no funciona el link de pago"]))[0];
     assert.doesNotMatch(link.decision, /R10/);
   });
@@ -1008,12 +1008,39 @@ async function main() {
     assert.equal(whatsappImageUrl("https://res.cloudinary.com/x/image/upload/v1/a/b.jpg"), "https://res.cloudinary.com/x/image/upload/v1/a/b.jpg");
   });
 
+  await test("impresoras (9-dic-2026): todo el catálogo en fotos y 'más' manda el Drive", async () => {
+    const catalog: BotProduct[] = [
+      ...CATALOG,
+      { id: "p5", name: "Impresora Canon G3170 tinta continua", price: 199, originalPrice: null, category: "Impresoras", kind: "product", description: "", specs: "", imageUrl: "https://res.cloudinary.com/demo/image/upload/g3170.jpg" },
+      { id: "p6", name: "Impresora HP Smart Tank 580", price: 259, originalPrice: null, category: "Impresoras", kind: "product", description: "", specs: "", imageUrl: "https://res.cloudinary.com/demo/image/upload/580.jpg" },
+    ];
+    const deps = () => {
+      const fake = fakeDeps();
+      fake.deps.loadCatalog = async () => catalog;
+      return fake;
+    };
+    const turns = await conversation(deps(), ["hola", "1", "tienes más modelos?"]);
+    assert.equal(turns[1].decision, "R8:catalogo_impresoras");
+    assert.equal(turns[1].state.options.length, 3, "todas las impresoras");
+    assert.equal(turns[1].images?.length, 2, "cada impresora con foto va como imagen");
+    assert.match(turns[1].reply, /Escríbeme \*más\*/);
+    assert.equal(turns[2].decision, "R8:catalogo_impresoras_drive");
+    assert.match(turns[2].reply, /drive\.google\.com\/drive\/folders\/19o_kpJfPnvBg3NSa1CPcGNrHTZ9fHYXe/);
+    const asked = await conversation(deps(), ["tienen la impresora epson l3250?"]);
+    assert.equal(asked[0].decision, "R8:catalogo_impresoras", "preguntar por una impresora muestra todas");
+    assert.equal(asked[0].state.options[0].productId, "p3", "la que pidió va primero");
+    const laptops = await conversation(deps(), ["hola", "2", "tienes más?"]);
+    assert.notEqual(laptops[2].decision, "R8:catalogo_impresoras_drive", "el Drive es solo de impresoras");
+    const quantity = await conversation(deps(), ["hola", "1", "1", "quiero 2 más"]);
+    assert.notEqual(quantity[3].decision, "R8:catalogo_impresoras_drive", "'2 más' es cantidad, no el Drive");
+  });
+
   await test("menú numerado: el saludo muestra opciones y cada número lleva a su lugar", async () => {
     const [hello] = await conversation(fakeDeps(), ["hola"]);
     assert.match(hello.reply, /\*1\.\* 🖨️ Impresoras[\s\S]*\*5\.\* 🛠️ Servicio técnico[\s\S]*\*7\.\* 🔧 Cotización de repuestos[\s\S]*\*9\.\* 🙋 Hablar con un asesor/);
     assert.equal(hello.state.menuShown, true);
     const printers = await conversation(fakeDeps(), ["hola", "1", "1"]);
-    assert.equal(printers[1].decision, "R5:menu_impresoras");
+    assert.equal(printers[1].decision, "R8:catalogo_impresoras");
     assert.equal(printers[2].state.cart[0].productId, "p3", "luego el número elige el producto");
     const laptops = (await conversation(fakeDeps(), ["hola", "2"]))[1];
     assert.match(laptops.reply, /HP 15[\s\S]*Dell/);
