@@ -41,6 +41,8 @@ export async function createApplication(req: Request, res: Response, next: NextF
     const experience = clean(req.body?.experience, 2000);
     const age = Number(req.body?.age);
     const file = req.file;
+    // Multer entrega el nombre en latin1: sin esto "días.pdf" llegaba como "diÌas.pdf".
+    if (file) file.originalname = Buffer.from(file.originalname, "latin1").toString("utf8").normalize("NFC");
 
     const errors: string[] = [];
     if (!firstName) errors.push("Escribe tu nombre");
