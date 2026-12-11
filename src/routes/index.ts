@@ -6,6 +6,7 @@ import settingsRouter from "./settings.router";
 import botRouter from "./bot.router";
 import { alertsRouter, ticketsRouter } from "./tickets.router";
 import reportsRouter from "./reports.router";
+import careersRouter from "./careers.router";
 
 function routerApi(app: Application) {
   const router = express.Router();
@@ -19,6 +20,7 @@ function routerApi(app: Application) {
   router.use("/tickets", ticketsRouter);
   router.use("/alerts", alertsRouter);
   router.use("/reports", reportsRouter);
+  router.use("/careers", careersRouter);
 }
 
 export default routerApi;
