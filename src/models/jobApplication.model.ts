@@ -1,5 +1,7 @@
 import { Schema, model } from "mongoose";
 
+export const APPLICATION_STATUSES = ["nuevo", "revisado", "contactado", "descartado"] as const;
+
 /** Postulación de /trabaja-con-nosotros (asesor de ventas y atención al cliente). */
 const jobApplicationSchema = new Schema(
   {
@@ -16,6 +18,8 @@ const jobApplicationSchema = new Schema(
     },
     // Llave del enlace "Ver CV" del correo: Cloudinary no entrega PDFs públicos en esta cuenta.
     viewToken: { type: String, required: true, select: false },
+    // nuevo -> revisado (al abrirlo en el panel) -> contactado / descartado.
+    status: { type: String, enum: APPLICATION_STATUSES, default: "nuevo", index: true },
     emailSent: { type: Boolean, default: false },
   },
   { timestamps: true },

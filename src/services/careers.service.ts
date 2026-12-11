@@ -47,6 +47,7 @@ export function buildApplicationEmail(data: ApplicationMail) {
     <p style="margin:20px 0">
       <a href="${escapeHtml(data.cvUrl)}" style="background:#00a3e0;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold">Ver CV</a>
     </p>
+    <p style="margin:0 0 20px"><a href="https://megaprinter.ec/admin/postulantes" style="color:#0079a8">Ver todos los postulantes en el panel</a></p>
     <p style="font-size:12px;color:#85868c">El CV también va adjunto a este correo.</p>
   </div>`;
   return { to: storeRecipients(), subject: `Nuevo postulante: ${fullName} (${POSITION})`, html };
