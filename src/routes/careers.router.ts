@@ -2,6 +2,8 @@ import { Router } from "express";
 import multer from "multer";
 import { createApplication, viewCv } from "../controllers/careers.controller";
 import { CustomError } from "../errors/customError.error";
+import { requireAdmin } from "../middlewares/admin.middleware";
+import { getApplicationCvUrl, listApplications, updateApplicationStatus } from "../controllers/careersAdmin.controller";
 
 const router = Router();
 
@@ -26,5 +28,10 @@ router.post("/apply", (req, res, next) => {
 });
 
 router.get("/cv/:id", viewCv);
+
+// Panel interno (solo admins).
+router.get("/", requireAdmin, listApplications);
+router.patch("/:id", requireAdmin, updateApplicationStatus);
+router.get("/:id/cv-url", requireAdmin, getApplicationCvUrl);
 
 export default router;
