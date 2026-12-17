@@ -8,6 +8,14 @@ import axios from "axios";
 
 export const geminiEnabled = () => Boolean(process.env.GEMINI_API_KEY);
 
+// La falta de saldo afecta a todas las solicitudes de la misma instancia.
+// Una pausa breve evita insistir por cada audio y permite recuperarse tras una recarga.
+let sinSaldoHasta = 0;
+export const geminiSinSaldo = () => Date.now() < sinSaldoHasta;
+export const motivoFalloGemini = () => geminiSinSaldo()
+  ? "Gemini agotó el saldo prepago. Revisa la facturación del proyecto en Google AI Studio."
+  : "Gemini no devolvió un análisis válido.";
+
 const geminiModel = () => process.env.GEMINI_MODEL || "gemini-2.5-flash";
 
 interface GeminiJsonRequest {
@@ -22,14 +30,14 @@ interface GeminiJsonRequest {
 
 export async function geminiJson<T = any>(request: GeminiJsonRequest): Promise<T | null> {
   const key = process.env.GEMINI_API_KEY;
-  if (!key) return null;
+  if (!key || geminiSinSaldo()) return null;
 
   const parts: any[] = [{ text: request.text }];
   if (request.image) parts.push({ inline_data: { mime_type: request.image.mimeType, data: request.image.base64 } });
 
   try {
     const response = await axios.post(
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent?key=${encodeURIComponent(key)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
       {
         systemInstruction: { parts: [{ text: request.system }] },
         contents: [{ role: "user", parts }],
@@ -41,14 +49,19 @@ export async function geminiJson<T = any>(request: GeminiJsonRequest): Promise<T
           thinkingConfig: { thinkingBudget: request.thinkingBudget ?? 0 },
         },
       },
-      { timeout: request.timeoutMs ?? 12000 },
+      { timeout: request.timeoutMs ?? 12000, headers: { "x-goog-api-key": key } },
     );
     const text: string =
       response.data?.candidates?.[0]?.content?.parts?.map((part: any) => part.text || "").join("") || "";
     const json = text.match(/\{[\s\S]*\}/)?.[0];
     return json ? (JSON.parse(json) as T) : null;
   } catch (error: any) {
-    console.error("[gemini] fallo la llamada:", error?.response?.data?.error?.message || error?.message || error);
+    if (/prepayment credits are depleted/i.test(error?.response?.data?.error?.message ?? "")) {
+      sinSaldoHasta = Date.now() + 60_000;
+      console.error("[gemini] saldo prepago agotado");
+    } else {
+      console.error("[gemini] fallo la llamada", error?.response?.status ?? error?.code ?? "respuesta inválida");
+    }
     return null;
   }
 }

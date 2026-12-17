@@ -5,7 +5,7 @@ import { BotLessonModel } from "../models/botLesson.model";
 import { NOT_UNDERSTOOD, dayRange, ecuadorDate, isTestPhone } from "./attentionReport.service";
 import { crmEnabled, crmMessages, isHumanAgentMessage, textKey } from "./crm.service";
 import { escapeHtml, sendEmail } from "./email.service";
-import { geminiEnabled, geminiJson, transcribeAudio } from "./gemini.service";
+import { geminiEnabled, geminiJson, geminiSinSaldo, motivoFalloGemini, transcribeAudio } from "./gemini.service";
 import { downloadReceipt, probeMediaKind } from "./transfer.service";
 import { normalize } from "./whatsappBot/catalog";
 import { lessonsChanged, reviewLesson } from "./whatsappBot/learning";
@@ -119,7 +119,7 @@ export async function addTeamMessages(chats: Chat[], until: Date) {
       const fromCustomer = String(message.sender || "").toUpperCase() === "CUSTOMER";
       if (!fromCustomer && !isHumanAgentMessage(message, botTexts)) continue;
       let text = String(message.content || "").trim();
-      if (!text && audios < MAX_CRM_AUDIOS) {
+      if (!text && !geminiSinSaldo() && audios < MAX_CRM_AUDIOS) {
         const heard = await crmAudioText(message);
         if (heard) {
           audios += 1;
@@ -213,7 +213,7 @@ export async function runDailyLearning(date = ecuadorDate(1), options: { email?:
       thinkingBudget: 2048,
       timeoutMs: 90_000,
     });
-    if (!parsed) result.error = "La IA no respondió";
+    if (!parsed) result.error = motivoFalloGemini();
     else {
       result.analyzed = true;
       result.summary = typeof parsed.resumen === "string" ? parsed.resumen.trim().slice(0, 1000) : "";
@@ -272,15 +272,16 @@ export async function sendLearningEmail(result: LearningResult) {
     .join("");
   const dev = result.devSuggestions.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;max-width:760px">
-<h2 style="margin:0 0 4px">🧠 Mila aprendió de los chats del ${escapeHtml(result.date)}</h2>
+<h2 style="margin:0 0 4px">🧠 Mila · Chats del ${escapeHtml(result.date)}</h2>
 <p style="color:#555">${escapeHtml(result.summary || result.error || "")}</p>
 <p>${m.conversations} personas · ${m.messages} mensajes · ${result.teamMessages} del asesor y del cliente en el CRM · no entendió ${m.notUnderstood} (${pct(m.notUnderstood, m.messages)}) · pasó a asesor ${m.handoffs} (${pct(m.handoffs, m.conversations)}) · repitieron ${m.repeated}</p>
-<h3>Lecciones nuevas</h3>${lessons ? `<ul>${lessons}</ul>` : "<p>Nada nuevo que aprender.</p>"}
+<h3>Lecciones nuevas</h3>${lessons ? `<ul>${lessons}</ul>` : result.error ? "<p>No se completó el análisis.</p>" : "<p>Nada nuevo que aprender.</p>"}
 ${pending ? `<p>⏳ Hay <b>${pending}</b> lecciones esperando aprobación: <a href="${web}/admin/aprendizaje">revisarlas en el panel</a>.</p>` : ""}
 ${dev ? `<h3>🛠️ Para el desarrollador</h3><ul>${dev}</ul>` : ""}
 <h3>📈 Últimos días</h3><table style="border-collapse:collapse;font-size:14px"><tr style="background:#f3f3f1;text-align:left"><th style="padding:4px 8px">Día</th><th style="padding:4px 8px">Personas</th><th style="padding:4px 8px">No entendió</th><th style="padding:4px 8px">A asesor</th><th style="padding:4px 8px">Repitieron</th></tr>${trend}</table>
 </div>`;
   const to = (process.env.LEARNING_EMAIL || "dreyes@bakano.ec").split(",").map((item) => item.trim()).filter(Boolean);
+  if (result.error) return sendEmail(to, `Mila · Análisis pendiente del ${result.date}`, html);
   return sendEmail(to, `🧠 Mila ${result.date}: ${result.added.length} lecciones nuevas, no entendió ${pct(m.notUnderstood, m.messages)}`, html);
 }
 
@@ -327,7 +328,7 @@ export async function learnFromChat(phone: string, trigger: string) {
       timeoutMs: 30_000,
     });
     if (!parsed) {
-      await BotChatReviewModel.updateOne({ _id: review._id }, { $set: { error: "La IA no respondió" } });
+      await BotChatReviewModel.updateOne({ _id: review._id }, { $set: { error: motivoFalloGemini() } });
       return null;
     }
     const known = existing.map((lesson) => String(lesson.text));
